@@ -1,0 +1,4 @@
+# Copy to .dev.vars (gitignored) for local `wrangler dev` testing.
+# For production, set via `wrangler secret put ADMIN_BOOTSTRAP_TOKEN` and `wrangler secret put ENCRYPTION_KEY`.
+ADMIN_BOOTSTRAP_TOKEN=replace-with-random-64-hex-token
+ENCRYPTION_KEY=replace-with-base64-32-byte-aes-gcm-key

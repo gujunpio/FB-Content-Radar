@@ -1,0 +1,44 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "group-trend-radar",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-30",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.01
+    }
+  },
+  "vars": {
+    "TIMEZONE": "Asia/Ho_Chi_Minh"
+  },
+  "assets": {
+    "directory": "../web/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "group-trend-radar-db",
+      "database_id": "3d5f494f-512f-4e81-a519-ebf5c485b241",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "IMAGES",
+      "bucket_name": "group-trend-radar-images"
+    }
+  ],
+  "triggers": {
+    // Hourly cron: recompute group medians, decay hot_score, clean up unpinned posts & R2 images > 30 days
+    "crons": ["0 * * * *"]
+  }
+}

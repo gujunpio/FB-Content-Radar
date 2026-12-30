@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <title>(1) VIỆC LÀM BẮC NINH | Facebook</title>
+</head>
+<body>
+  <nav aria-label="Tài khoản"></nav>
+  <!-- Stale/hidden SPA feed before main (must NOT shadow the real group feed inside [role="main"]) -->
+  <div role="feed" aria-hidden="true"></div>
+
+  <main role="main">
+    <h1><a href="https://www.facebook.com/groups/1104252506349687/">VIỆC LÀM BẮC NINH</a></h1>
+    <div role="feed">
+      <!-- Composer widget (no post signals, must be ignored) -->
+      <div>
+        <div role="button">Bạn viết gì đi...</div>
+      </div>
+
+      <!-- Logged-in Comet Post 1: NO role="article" on post card, uses data-ad-rendering-role + video link -->
+      <div>
+        <div data-ad-rendering-role="profile_name">
+          <h3><a href="#redacted-profile"><strong>Trung tâm đào tạo lái xe Bắc Ninh</strong></a></h3>
+        </div>
+        <a href="/groups/1104252506349687/posts/29658999947114895/" aria-label="25 phút">25 phút</a>
+        <div data-ad-rendering-role="story_message">
+          THÔNG BÁO QUAN TRỌNG ĐẾN CÁC HỌC VIÊN THI BẰNG LÁI XE NĂM 2027... Xem thêm
+        </div>
+        <div role="group" aria-label="Trình phát video">
+          <a href="/groups/1104252506349687/videos/9876543210/">Xem video</a>
+        </div>
+        <div>
+          <div role="toolbar" aria-label="Xem ai đã bày tỏ cảm xúc về tin này">
+            <div role="button" aria-label="Thích: 42 người"></div>
+          </div>
+          <span>42</span>
+          <div role="button">18 bình luận</div>
+          <div role="button">5 lượt chia sẻ</div>
+        </div>
+        <!-- Nested comment HAS role="article" without aria-label: must NOT trick Strategy 1 or leak metrics -->
+        <div role="article">
+          <div dir="auto">Học phí năm 2027 bao nhiêu vậy ad?</div>
+          <div role="button">99 lượt thích</div>
+        </div>
+      </div>
+
+      <!-- Logged-in Comet Post 2: NO role="article", standard image post -->
+      <div>
+        <div data-ad-rendering-role="profile_name">
+          <h3><strong>Tuyển dụng KCN Yên Phong</strong></h3>
+        </div>
+        <a href="/groups/1104252506349687/posts/29658999947114900/" aria-label="1 giờ">1 giờ</a>
+        <div data-ad-preview="message">Tuyển gấp 50 công nhân thời vụ đi làm ngay, lương 350k/ngày.</div>
+        <img src="https://scontent.fhph3-1.fna.fbcdn.net/v/t39.30808-6/job-poster.jpg" width="800" height="800" alt="Poster">
+        <div>
+          <div role="toolbar"></div>
+          <span>125</span>
+          <div role="button">60</div>
+          <div role="button">9</div>
+        </div>
+      </div>
+
+      <!-- Trailing loading skeleton -->
+      <div><div role="status">Đang tải...</div></div>
+    </div>
+  </main>
+</body>
+</html>

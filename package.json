@@ -1,0 +1,21 @@
+{
+  "name": "group-trend-radar",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@12.31.0",
+  "scripts": {
+    "dev": "corepack pnpm --filter @group-trend-radar/worker dev",
+    "dev:web": "corepack pnpm --filter @group-trend-radar/web dev",
+    "dev:ext": "corepack pnpm --filter @group-trend-radar/extension dev",
+    "test": "corepack pnpm -r test",
+    "typecheck": "corepack pnpm -r typecheck",
+    "build": "corepack pnpm --filter @group-trend-radar/shared build && corepack pnpm --filter @group-trend-radar/web build && corepack pnpm --filter @group-trend-radar/extension build && corepack pnpm --filter @group-trend-radar/worker build",
+    "db:migrate": "corepack pnpm --filter @group-trend-radar/worker db:migrate",
+    "db:migrate:remote": "corepack pnpm --filter @group-trend-radar/worker db:migrate:remote",
+    "deploy": "corepack pnpm --filter @group-trend-radar/web build && corepack pnpm --filter @group-trend-radar/worker deploy"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2",
+    "vitest": "^4.1.0"
+  }
+}

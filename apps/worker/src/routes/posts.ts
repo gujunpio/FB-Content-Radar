@@ -1,0 +1,425 @@
+import {
+  FEED_WINDOW_HOURS,
+  FeedWindowSchema,
+  PatchPostSchema,
+  PostTypeSchema,
+  type FeedWindow,
+} from '@group-trend-radar/shared';
+import { Hono } from 'hono';
+import { requireApiToken, requireUser, type AppEnv } from '../lib/auth.js';
+import { getSettingJson } from '../lib/settings.js';
+
+interface RankedPostRow {
+  id: string;
+  fb_post_id: string;
+  group_id: string;
+  group_name: string;
+  group_tags: string;
+  url: string;
+  author_name: string | null;
+  text: string;
+  text_hash: string | null;
+  type: string;
+  posted_at: string | null;
+  reactions: number | null;
+  comments: number | null;
+  shares: number | null;
+  hot_score: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  pinned: number;
+  hidden: number;
+}
+
+interface ImageRow {
+  post_id: string;
+  r2_key: string;
+  position: number;
+}
+
+export interface SerializedRankedPost {
+  id: string;
+  fbPostId: string;
+  groupId: string;
+  groupName: string;
+  groupTags: string[];
+  url: string;
+  authorName: string | null;
+  text: string;
+  textHash: string | null;
+  type: string;
+  postedAt: string | null;
+  reactions: number | null;
+  comments: number | null;
+  shares: number | null;
+  hotScore: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  pinned: boolean;
+  hidden: boolean;
+  repostGroupCount: number;
+  images: string[];
+}
+
+const MAX_POSTS_PER_GROUP_TOP_20 = 3;
+
+/**
+ * Collapse reposts sharing the same normalized text_hash (showing distinct group count)
+ * and enforce at most 3 posts per group in the Top 20 (Section 9).
+ */
+function collapseAndCapRankedPosts(
+  rows: readonly RankedPostRow[],
+  imagesByPost: Map<string, string[]>,
+  options: { hideAuthorName: boolean; applyTop20GroupCap: boolean; limit: number },
+): SerializedRankedPost[] {
+  // Count distinct groups per text_hash across candidate window
+  const groupsByTextHash = new Map<string, Set<string>>();
+  for (const row of rows) {
+    if (!row.text_hash) {
+      continue;
+    }
+    const set = groupsByTextHash.get(row.text_hash) ?? new Set<string>();
+    set.add(row.group_id);
+    groupsByTextHash.set(row.text_hash, set);
+  }
+
+  const seenTextHashes = new Set<string>();
+  const countPerGroupInTop20 = new Map<string, number>();
+  const out: SerializedRankedPost[] = [];
+
+  for (const row of rows) {
+    if (out.length >= options.limit) {
+      break;
+    }
+
+    if (row.text_hash) {
+      if (seenTextHashes.has(row.text_hash)) {
+        continue;
+      }
+      seenTextHashes.add(row.text_hash);
+    }
+
+    if (options.applyTop20GroupCap && out.length < 20) {
+      const currentGroupCount = countPerGroupInTop20.get(row.group_id) ?? 0;
+      if (currentGroupCount >= MAX_POSTS_PER_GROUP_TOP_20) {
+        continue;
+      }
+      countPerGroupInTop20.set(row.group_id, currentGroupCount + 1);
+    }
+
+    let groupTags: string[] = [];
+    try {
+      groupTags = JSON.parse(row.group_tags) as string[];
+    } catch {
+      groupTags = [];
+    }
+
+    const repostGroupCount = row.text_hash ? (groupsByTextHash.get(row.text_hash)?.size ?? 1) : 1;
+
+    out.push({
+      id: row.id,
+      fbPostId: row.fb_post_id,
+      groupId: row.group_id,
+      groupName: row.group_name,
+      groupTags,
+      url: row.url,
+      authorName: options.hideAuthorName ? null : row.author_name,
+      text: row.text,
+      textHash: row.text_hash,
+      type: row.type,
+      postedAt: row.posted_at,
+      reactions: row.reactions,
+      comments: row.comments,
+      shares: row.shares,
+      hotScore: row.hot_score,
+      firstSeenAt: row.first_seen_at,
+      lastSeenAt: row.last_seen_at,
+      pinned: row.pinned === 1,
+      hidden: row.hidden === 1,
+      repostGroupCount,
+      images: imagesByPost.get(row.id) ?? [],
+    });
+  }
+
+  return out;
+}
+
+async function loadImagesByPostIds(
+  db: D1Database,
+  postIds: readonly string[],
+): Promise<Map<string, string[]>> {
+  const map = new Map<string, string[]>();
+  if (postIds.length === 0) {
+    return map;
+  }
+
+  const placeholders = postIds.map(() => '?').join(',');
+  const { results } = await db
+    .prepare(
+      `SELECT post_id, r2_key, position
+       FROM post_images
+       WHERE post_id IN (${placeholders})
+       ORDER BY position ASC`,
+    )
+    .bind(...postIds)
+    .all<ImageRow>();
+
+  for (const row of results) {
+    const list = map.get(row.post_id) ?? [];
+    list.push(`/api/images/${row.r2_key}`);
+    map.set(row.post_id, list);
+  }
+  return map;
+}
+
+export function createPostAndFeedRoutes(): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
+
+  /**
+   * GET /api/images/:key
+   * Streams cached R2 post images without buffering.
+   */
+  app.get('/images/*', async (c) => {
+    const prefix = '/api/images/';
+    const pathname = new URL(c.req.url).pathname;
+    const key = pathname.startsWith(prefix) ? decodeURIComponent(pathname.slice(prefix.length)) : '';
+    if (!key || key.includes('..') || !key.startsWith('posts/')) {
+      return c.json({ error: 'Invalid image key' }, 400);
+    }
+
+    const object = await c.env.IMAGES.get(key);
+    if (!object || !object.body) {
+      return c.json({ error: 'Image not found' }, 404);
+    }
+
+    const headers = new Headers();
+    object.writeHttpMetadata(headers);
+    headers.set('etag', object.httpEtag);
+    if (!headers.has('cache-control')) {
+      headers.set('cache-control', 'public, max-age=2592000, immutable');
+    }
+
+    return new Response(object.body, { headers });
+  });
+
+  /**
+   * GET /api/tv/feed (TV token required)
+   * Returns Top 10/20 ranked posts with author names hidden (Section 10).
+   */
+  app.get('/tv/feed', requireApiToken('tv'), async (c) => {
+    const tvSettings = await getSettingJson<{ window?: string; intervalSeconds?: number }>(
+      c.env.DB,
+      'tv',
+    );
+    const requestedWindow = c.req.query('window') ?? tvSettings?.window ?? '3d';
+    const windowParsed = FeedWindowSchema.safeParse(requestedWindow);
+    const windowKey: FeedWindow = windowParsed.success ? windowParsed.data : '3d';
+
+    const cutoffIso = new Date(
+      Date.now() - FEED_WINDOW_HOURS[windowKey] * 3_600_000,
+    ).toISOString();
+
+    const { results } = await c.env.DB.prepare(
+      `SELECT p.*, g.name AS group_name, g.tags AS group_tags
+       FROM posts p
+       INNER JOIN groups g ON g.id = p.group_id
+       WHERE p.hidden = 0
+         AND COALESCE(p.posted_at, p.first_seen_at) >= ?
+       ORDER BY p.pinned DESC, p.hot_score DESC, p.first_seen_at DESC
+       LIMIT 120`,
+    )
+      .bind(cutoffIso)
+      .all<RankedPostRow>();
+
+    const imagesByPost = await loadImagesByPostIds(
+      c.env.DB,
+      results.map((r) => r.id),
+    );
+
+    const posts = collapseAndCapRankedPosts(results, imagesByPost, {
+      hideAuthorName: true,
+      applyTop20GroupCap: true,
+      limit: 20,
+    });
+
+    const collector = await c.env.DB.prepare(
+      `SELECT last_heartbeat_at, mode, status, stop_reason FROM collector_state WHERE id = 'primary'`,
+    ).first<{
+      last_heartbeat_at: string;
+      mode: string;
+      status: string;
+      stop_reason: string | null;
+    }>();
+
+    return c.json({
+      window: windowKey,
+      intervalSeconds: tvSettings?.intervalSeconds ?? 20,
+      updatedAt: new Date().toISOString(),
+      collector: collector
+        ? {
+            lastHeartbeatAt: collector.last_heartbeat_at,
+            mode: collector.mode,
+            status: collector.status,
+            stopReason: collector.stop_reason,
+          }
+        : null,
+      posts,
+    });
+  });
+
+  /**
+   * GET /api/posts?window&tag&group&type&q&sort&cursor (admin in Phase 1; session auth added in Phase 2)
+   */
+  app.get('/posts', requireUser(), async (c) => {
+    const windowParsed = FeedWindowSchema.safeParse(c.req.query('window') ?? '3d');
+    const windowKey: FeedWindow = windowParsed.success ? windowParsed.data : '3d';
+    const tag = c.req.query('tag')?.trim();
+    const groupId = c.req.query('group')?.trim();
+    const typeRaw = c.req.query('type')?.trim();
+    const q = c.req.query('q')?.trim();
+    const sort = c.req.query('sort')?.trim() ?? 'hot';
+    const includeHidden = c.req.query('includeHidden') === 'true';
+
+    const cutoffIso = new Date(
+      Date.now() - FEED_WINDOW_HOURS[windowKey] * 3_600_000,
+    ).toISOString();
+
+    const conditions: string[] = ['COALESCE(p.posted_at, p.first_seen_at) >= ?'];
+    const bindings: unknown[] = [cutoffIso];
+
+    if (!includeHidden) {
+      conditions.push('p.hidden = 0');
+    }
+    if (groupId) {
+      conditions.push('p.group_id = ?');
+      bindings.push(groupId);
+    }
+    if (typeRaw) {
+      const typeParsed = PostTypeSchema.safeParse(typeRaw);
+      if (!typeParsed.success) {
+        return c.json({ error: 'Invalid post type filter' }, 400);
+      }
+      conditions.push('p.type = ?');
+      bindings.push(typeParsed.data);
+    }
+    if (tag) {
+      conditions.push('g.tags LIKE ?');
+      bindings.push(`%"${tag}"%`);
+    }
+    if (q) {
+      conditions.push('(p.text LIKE ? OR g.name LIKE ?)');
+      bindings.push(`%${q}%`, `%${q}%`);
+    }
+
+    let orderBy = 'p.pinned DESC, p.hot_score DESC, p.first_seen_at DESC';
+    if (sort === 'newest') {
+      orderBy = 'COALESCE(p.posted_at, p.first_seen_at) DESC';
+    } else if (sort === 'engagement') {
+      orderBy = '(COALESCE(p.reactions,0) + 3*COALESCE(p.comments,0) + 5*COALESCE(p.shares,0)) DESC';
+    }
+
+    const { results } = await c.env.DB.prepare(
+      `SELECT p.*, g.name AS group_name, g.tags AS group_tags
+       FROM posts p
+       INNER JOIN groups g ON g.id = p.group_id
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY ${orderBy}
+       LIMIT 150`,
+    )
+      .bind(...bindings)
+      .all<RankedPostRow>();
+
+    const imagesByPost = await loadImagesByPostIds(
+      c.env.DB,
+      results.map((r) => r.id),
+    );
+
+    const posts = collapseAndCapRankedPosts(results, imagesByPost, {
+      hideAuthorName: false,
+      applyTop20GroupCap: sort === 'hot' && !groupId,
+      limit: 50,
+    });
+
+    return c.json({ window: windowKey, sort, posts });
+  });
+
+  /**
+   * GET /api/posts/:id
+   */
+  app.get('/posts/:id', requireUser(), async (c) => {
+    const id = c.req.param('id');
+    const row = await c.env.DB.prepare(
+      `SELECT p.*, g.name AS group_name, g.tags AS group_tags
+       FROM posts p
+       INNER JOIN groups g ON g.id = p.group_id
+       WHERE p.id = ?`,
+    )
+      .bind(id)
+      .first<RankedPostRow>();
+
+    if (!row) {
+      return c.json({ error: 'Post not found' }, 404);
+    }
+
+    const imagesByPost = await loadImagesByPostIds(c.env.DB, [row.id]);
+    const snapshots = await c.env.DB.prepare(
+      `SELECT captured_at, reactions, comments, shares
+       FROM metric_snapshots
+       WHERE post_id = ?
+       ORDER BY captured_at DESC
+       LIMIT 20`,
+    )
+      .bind(row.id)
+      .all<{ captured_at: string; reactions: number | null; comments: number | null; shares: number | null }>();
+
+    const [serialized] = collapseAndCapRankedPosts([row], imagesByPost, {
+      hideAuthorName: false,
+      applyTop20GroupCap: false,
+      limit: 1,
+    });
+
+    return c.json({
+      post: serialized,
+      snapshots: snapshots.results,
+    });
+  });
+
+  /**
+   * PATCH /api/posts/:id { pinned?, hidden? }
+   */
+  app.patch('/posts/:id', requireUser(), async (c) => {
+    const id = c.req.param('id');
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+
+    const parsed = PatchPostSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: 'Validation failed', details: parsed.error.flatten() }, 400);
+    }
+
+    const existing = await c.env.DB.prepare('SELECT id, pinned, hidden FROM posts WHERE id = ?')
+      .bind(id)
+      .first<{ id: string; pinned: number; hidden: number }>();
+
+    if (!existing) {
+      return c.json({ error: 'Post not found' }, 404);
+    }
+
+    const nextPinned =
+      parsed.data.pinned !== undefined ? (parsed.data.pinned ? 1 : 0) : existing.pinned;
+    const nextHidden =
+      parsed.data.hidden !== undefined ? (parsed.data.hidden ? 1 : 0) : existing.hidden;
+
+    await c.env.DB.prepare('UPDATE posts SET pinned = ?, hidden = ? WHERE id = ?')
+      .bind(nextPinned, nextHidden, id)
+      .run();
+
+    return c.json({ ok: true, id, pinned: nextPinned === 1, hidden: nextHidden === 1 });
+  });
+
+  return app;
+}

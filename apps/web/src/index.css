@@ -1,0 +1,133 @@
+@import "tailwindcss";
+@import "./styles/design-tokens.css";
+
+:root {
+  color-scheme: light;
+  font-family: var(--font-sans);
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--color-surface-soft);
+  color: var(--color-ink);
+  font-size: var(--text-body-md);
+  line-height: var(--leading-body-md);
+  letter-spacing: var(--tracking-body-md);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  font-feature-settings: "ss01", "ss02";
+}
+
+:where(a, button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--color-fb-blue);
+  outline-offset: 2px;
+}
+
+/* DESIGN.md text-input focused state (2px solid #1876f2) */
+input:not([type="checkbox"]):not([type="radio"]):focus,
+select:focus,
+textarea:focus {
+  border-color: var(--color-fb-blue);
+  box-shadow: 0 0 0 1px var(--color-fb-blue);
+  outline: none;
+}
+
+/* Modern Web Guidance: prevent scroll chaining under native modal <dialog> */
+dialog:modal {
+  overscroll-behavior: contain;
+  box-shadow: var(--shadow-modal);
+}
+
+dialog::backdrop {
+  background: rgb(10 19 23 / 0.52);
+  backdrop-filter: blur(3px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Responsive Groups Table (Modern Web Guidance: container-query stacked layout + sticky headers) */
+.gtr-table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(68vh, 720px);
+  container-type: inline-size;
+}
+
+.gtr-table-wrapper table {
+  border-collapse: separate;
+  border-spacing: 0;
+  inline-size: 100%;
+}
+
+.gtr-table-wrapper thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+}
+
+@container (width < 720px) {
+  .gtr-table-wrapper table,
+  .gtr-table-wrapper thead,
+  .gtr-table-wrapper tbody,
+  .gtr-table-wrapper tr,
+  .gtr-table-wrapper th,
+  .gtr-table-wrapper td {
+    display: block;
+  }
+
+  .gtr-table-wrapper thead {
+    display: none;
+  }
+
+  .gtr-table-wrapper tbody tr {
+    margin-block-end: var(--spacing-md);
+    border: 1px solid var(--color-hairline-soft);
+    border-radius: var(--radius-xl);
+    padding: var(--spacing-md);
+    background: var(--color-canvas);
+  }
+
+  .gtr-table-wrapper tbody td {
+    padding: var(--spacing-xxs) 0;
+    border: none;
+  }
+
+  .gtr-table-wrapper tbody td[data-label]::before {
+    content: attr(data-label) ": ";
+    font-weight: 700;
+    color: var(--color-steel);
+  }
+}
+
+/* TV Wall 16:9 — Dark Meta Promo-Strip Edition strictly using DESIGN.md tokens */
+.tv-wall-root {
+  color-scheme: dark;
+  font-family: var(--font-sans);
+  inline-size: 100vw;
+  block-size: 100dvh;
+  max-inline-size: 100vw;
+  max-block-size: 100dvh;
+  overflow: hidden;
+  background-color: var(--color-ink-deep);
+  color: var(--color-canvas);
+}
+
+.tv-spotlight-body {
+  font-size: clamp(28px, 1.7vw, 52px);
+  line-height: 1.44;
+  letter-spacing: -0.2px;
+}
+
+.tv-rank-title {
+  font-size: clamp(14px, 0.95vw, 24px);
+  line-height: 1.28;
+  letter-spacing: -0.14px;
+}
+
+.tv-meta-text {
+  font-size: clamp(13px, 0.85vw, 20px);
+}

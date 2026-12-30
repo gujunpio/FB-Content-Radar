@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Group Trend Radar</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="app-header">
+    <div>
+      <h1 id="app-title">Group Trend Radar</h1>
+      <span id="phase-badge" class="badge"></span>
+    </div>
+    <div class="toggle-wrap">
+      <input id="assist-toggle" type="checkbox">
+      <label id="assist-toggle-label" for="assist-toggle"></label>
+    </div>
+  </header>
+
+  <main>
+    <div id="blocked-banner" class="banner banner-danger" role="alert" hidden>
+      <p id="blocked-banner-text" class="banner-text"></p>
+      <button id="btn-manual-resume" type="button" class="btn btn-primary"></button>
+    </div>
+    <div id="low-health-banner" class="banner banner-warn" role="status" hidden></div>
+
+    <!-- Collector Mode & Live Status (Phase 3) -->
+    <section class="card" aria-labelledby="mode-heading">
+      <div class="card-row">
+        <h2 id="mode-heading"></h2>
+        <span id="runtime-status-pill" class="pill-ok"></span>
+      </div>
+      <div class="mode-switch" role="radiogroup" aria-labelledby="mode-heading">
+        <label for="mode-assist" class="mode-option">
+          <input id="mode-assist" type="radio" name="collector-mode" value="assist">
+          <span id="mode-assist-label"></span>
+        </label>
+        <label for="mode-auto" class="mode-option">
+          <input id="mode-auto" type="radio" name="collector-mode" value="auto">
+          <span id="mode-auto-label"></span>
+        </label>
+      </div>
+      <p id="runtime-metrics" class="muted"></p>
+      <p id="runtime-break" class="muted" hidden></p>
+      <div class="action-row">
+        <button id="btn-upload-now" type="button" class="btn btn-secondary"></button>
+        <button id="btn-manual-stop" type="button" class="btn btn-danger-ghost"></button>
+      </div>
+    </section>
+
+    <!-- Collapsible Auto & Worker Settings -->
+    <details class="card settings-details">
+      <summary id="settings-summary" class="settings-summary"></summary>
+      <form id="settings-form" class="settings-form">
+        <div class="field">
+          <label id="lbl-worker-url" for="inp-worker-url"></label>
+          <input id="inp-worker-url" type="url" autocomplete="off">
+        </div>
+        <div class="field">
+          <label id="lbl-ingest-token" for="inp-ingest-token"></label>
+          <input id="inp-ingest-token" type="password" autocomplete="off">
+        </div>
+        <div class="field-grid">
+          <div class="field">
+            <label id="lbl-daily-cap" for="inp-daily-cap"></label>
+            <input id="inp-daily-cap" type="number" min="0" max="10000" required>
+          </div>
+          <div class="field">
+            <label id="lbl-session-limit" for="inp-session-limit"></label>
+            <input id="inp-session-limit" type="number" min="1" max="10" required>
+          </div>
+          <div class="field">
+            <label id="lbl-break-min" for="inp-break-min"></label>
+            <input id="inp-break-min" type="number" min="10" max="120" required>
+          </div>
+          <div class="field">
+            <label id="lbl-break-max" for="inp-break-max"></label>
+            <input id="inp-break-max" type="number" min="15" max="180" required>
+          </div>
+          <div class="field">
+            <label id="lbl-max-posts" for="inp-max-posts"></label>
+            <input id="inp-max-posts" type="number" min="5" max="40" required>
+          </div>
+          <div class="field">
+            <label id="lbl-max-duration" for="inp-max-duration"></label>
+            <input id="inp-max-duration" type="number" min="30" max="300" required>
+          </div>
+        </div>
+        <div class="field">
+          <label id="lbl-max-post-age-days" for="inp-max-post-age-days"></label>
+          <input id="inp-max-post-age-days" type="number" min="1" max="30" required>
+        </div>
+        <button id="btn-save-settings" type="submit" class="btn btn-primary"></button>
+      </form>
+    </details>
+
+    <section class="card" aria-labelledby="tab-heading">
+      <h2 id="tab-heading"></h2>
+      <p id="tab-status" class="muted"></p>
+      <div class="action-row">
+        <button id="btn-scan-now" type="button" class="btn btn-primary"></button>
+        <button id="btn-export-fixture" type="button" class="btn btn-secondary"></button>
+      </div>
+    </section>
+
+    <section id="stats-section" class="stats-grid">
+      <div class="stat-box">
+        <span id="stat-groups-label" class="stat-label"></span>
+        <strong id="stat-groups-val" class="stat-value">0</strong>
+      </div>
+      <div class="stat-box">
+        <span id="stat-posts-label" class="stat-label"></span>
+        <strong id="stat-posts-val" class="stat-value">0</strong>
+      </div>
+      <div class="stat-box">
+        <span id="stat-health-label" class="stat-label"></span>
+        <strong id="stat-health-val" class="stat-value">0%</strong>
+      </div>
+    </section>
+
+    <p id="threshold-note" class="note"></p>
+
+    <section class="card" aria-labelledby="groups-heading">
+      <h2 id="groups-heading"></h2>
+      <p id="groups-empty" class="muted"></p>
+      <div id="groups-table-wrap" class="table-wrap" hidden>
+        <table>
+          <caption class="visually-hidden" id="groups-caption"></caption>
+          <thead>
+            <tr>
+              <th scope="col" id="th-group"></th>
+              <th scope="col" id="th-state"></th>
+              <th scope="col" id="th-posts"></th>
+              <th scope="col" id="th-health"></th>
+            </tr>
+          </thead>
+          <tbody id="groups-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <p id="live-status" class="live-status" aria-live="polite"></p>
+  </main>
+
+  <footer class="app-footer">
+    <button id="btn-export-json" type="button" class="btn btn-primary"></button>
+    <button id="btn-clear" type="button" class="btn btn-danger-ghost"></button>
+  </footer>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

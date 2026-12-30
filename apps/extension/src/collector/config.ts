@@ -1,0 +1,89 @@
+import { CollectorModeSchema, CollectorStatusSchema } from '@group-trend-radar/shared';
+import { z } from 'zod';
+
+export const COLLECTOR_CONFIG_STORAGE_KEY = 'gtr_collector_config_v1';
+export const COLLECTOR_RUNTIME_STORAGE_KEY = 'gtr_collector_runtime_v1';
+
+/**
+ * Editable auto-mode defaults (Section 5.2 — defaults, not a safety guarantee).
+ */
+export const CollectorConfigSchema = z.object({
+  mode: CollectorModeSchema.default('assist'),
+  workerBaseUrl: z.string().max(300).default(''),
+  ingestToken: z.string().max(300).default(''),
+  activeStartHour: z.number().int().min(0).max(23).default(8),
+  activeEndHour: z.number().int().min(1).max(24).default(22),
+  sessionGroupLimit: z.number().int().min(1).max(10).default(5),
+  breakMinMinutes: z.number().int().min(10).max(120).default(30),
+  breakMaxMinutes: z.number().int().min(15).max(180).default(60),
+  dailyCap: z.number().int().min(0).max(10000).default(10),
+  maxPostsPerGroup: z.number().int().min(5).max(40).default(20),
+  maxGroupDurationSeconds: z.number().int().min(30).max(300).default(120),
+  maxPostAgeDays: z.number().int().min(1).max(30).default(14),
+  scrollPauseMinSeconds: z.number().int().min(2).max(15).default(3),
+  scrollPauseMaxSeconds: z.number().int().min(3).max(20).default(6),
+});
+export type CollectorConfig = z.infer<typeof CollectorConfigSchema>;
+
+export const DEFAULT_COLLECTOR_CONFIG: CollectorConfig = CollectorConfigSchema.parse({});
+
+export const ActiveScanSchema = z.object({
+  scanId: z.uuid(),
+  groupId: z.string().min(1),
+  groupUrl: z.url(),
+  groupName: z.string(),
+  tabId: z.number().int().nonnegative(),
+  startedAt: z.iso.datetime({ offset: true }),
+});
+export type ActiveScan = z.infer<typeof ActiveScanSchema>;
+
+/**
+ * Persisted scheduler state stored in chrome.storage.local so it survives
+ * MV3 service worker suspension and full browser restarts (Section 5.3 & 5.4).
+ */
+export const CollectorRuntimeStateSchema = z.object({
+  status: CollectorStatusSchema.default('idle'),
+  stopReason: z.string().nullable().default(null),
+  stoppedAt: z.iso.datetime({ offset: true }).nullable().default(null),
+  dayKeyVn: z.string().default(''),
+  groupsScannedToday: z.number().int().nonnegative().default(0),
+  groupsInCurrentSession: z.number().int().nonnegative().default(0),
+  consecutiveEmptyGroups: z.number().int().nonnegative().default(0),
+  breakUntil: z.iso.datetime({ offset: true }).nullable().default(null),
+  activeScan: ActiveScanSchema.nullable().default(null),
+  seenPostIdsByGroup: z.record(z.string(), z.array(z.string())).default({}),
+  lastHeartbeatAt: z.iso.datetime({ offset: true }).nullable().default(null),
+  lastParseHealth: z.number().min(0).max(1).nullable().default(null),
+  lastError: z.string().nullable().default(null),
+});
+export type CollectorRuntimeState = z.infer<typeof CollectorRuntimeStateSchema>;
+
+export function createInitialCollectorRuntimeState(dayKeyVn = ''): CollectorRuntimeState {
+  return CollectorRuntimeStateSchema.parse({ dayKeyVn });
+}
+
+export async function loadCollectorConfig(): Promise<CollectorConfig> {
+  const res = await chrome.storage.local.get(COLLECTOR_CONFIG_STORAGE_KEY);
+  const parsed = CollectorConfigSchema.safeParse(res[COLLECTOR_CONFIG_STORAGE_KEY]);
+  return parsed.success ? parsed.data : DEFAULT_COLLECTOR_CONFIG;
+}
+
+export async function saveCollectorConfig(config: CollectorConfig): Promise<CollectorConfig> {
+  const validated = CollectorConfigSchema.parse(config);
+  await chrome.storage.local.set({ [COLLECTOR_CONFIG_STORAGE_KEY]: validated });
+  return validated;
+}
+
+export async function loadCollectorRuntimeState(): Promise<CollectorRuntimeState> {
+  const res = await chrome.storage.local.get(COLLECTOR_RUNTIME_STORAGE_KEY);
+  const parsed = CollectorRuntimeStateSchema.safeParse(res[COLLECTOR_RUNTIME_STORAGE_KEY]);
+  return parsed.success ? parsed.data : createInitialCollectorRuntimeState();
+}
+
+export async function saveCollectorRuntimeState(
+  state: CollectorRuntimeState,
+): Promise<CollectorRuntimeState> {
+  const validated = CollectorRuntimeStateSchema.parse(state);
+  await chrome.storage.local.set({ [COLLECTOR_RUNTIME_STORAGE_KEY]: validated });
+  return validated;
+}
