@@ -87,10 +87,51 @@ describe('TvWallPage stability, keyboard shortcuts, and author-name hiding', () 
     window.localStorage.setItem('gtr_tv_token', 'gtr_tv_testtoken');
 
     const mockFeed = {
-      window: '3d',
+      window: '7d',
+      windowDays: 7,
+      topLimit: 20,
       intervalSeconds: 20,
       updatedAt: '2026-12-30T05:00:00.000Z',
       collector: null,
+      progress: {
+        mode: 'list',
+        listId: 'list-hd',
+        groupId: null,
+        scopeName: 'Nhóm Hải Dương',
+        activatedAt: '2026-12-30T04:55:00.000Z',
+        totalGroups: 2,
+        scannedGroups: 1,
+        scannedInCurrentRound: 1,
+        currentRound: 1,
+        progressPct: 50,
+        isInitialLoading: true,
+        etaSeconds: 45,
+        avgSecondsPerGroup: 45,
+        maxPostAgeDays: 14,
+        currentGroupId: 'g2',
+        currentGroupName: 'Hội Công Nhân Goertek',
+        collectorStatus: 'scanning',
+        groups: [
+          {
+            id: 'g1',
+            fbUrl: 'https://www.facebook.com/groups/1104252506349687',
+            name: 'VIỆC LÀM BẮC NINH',
+            lastScannedAt: '2026-12-30T04:58:00.000Z',
+            scanCount: 1,
+            isScanning: false,
+            scanned: true,
+          },
+          {
+            id: 'g2',
+            fbUrl: 'https://www.facebook.com/groups/2457381621252720',
+            name: 'Hội Công Nhân Goertek',
+            lastScannedAt: null,
+            scanCount: 0,
+            isScanning: true,
+            scanned: false,
+          },
+        ],
+      },
       posts: [
         {
           id: 'p1',
@@ -163,9 +204,28 @@ describe('TvWallPage stability, keyboard shortcuts, and author-name hiding', () 
 
     expect(container.textContent).toContain('Bài viết nổi bật số 1');
     expect(container.textContent).toContain('Xuất hiện ở 2 nhóm');
+    expect(container.textContent).toContain('Nhóm Hải Dương');
+    expect(container.textContent).toContain('Danh sách mới nạp — đang quét dữ liệu');
+    expect(container.textContent).toContain('Top 20');
+    expect(container.textContent).toContain('Top 30');
+    expect(container.textContent).toContain('Top 50');
+    expect(container.querySelector('aside[aria-label="Nhóm đang theo dõi"]')?.textContent).toContain(
+      'Hội Công Nhân Goertek',
+    );
     expect(container.querySelector('svg')).toBeNull(); // QR code removed per user request
     expect(container.querySelector('[data-tv-theme]')?.getAttribute('data-tv-theme')).toBe('dark');
     expect(requestSpy).toHaveBeenCalledWith('screen');
+
+    // Clicking Top 50 updates localStorage
+    const top50Btn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Top 50',
+    );
+    expect(top50Btn).toBeDefined();
+    await act(async () => {
+      top50Btn?.click();
+      await Promise.resolve();
+    });
+    expect(window.localStorage.getItem('gtr_tv_top_limit')).toBe('50');
 
     // T key toggles between dark and light TV themes and persists to localStorage
     await act(async () => {

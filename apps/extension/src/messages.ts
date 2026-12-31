@@ -45,6 +45,9 @@ export const ExtensionMessageSchema = z.discriminatedUnion('type', [
     config: CollectorConfigSchema,
   }),
   z.object({
+    type: z.literal('START_COLLECTOR'),
+  }),
+  z.object({
     type: z.literal('MANUAL_RESUME'),
   }),
   z.object({

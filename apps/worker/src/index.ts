@@ -6,6 +6,7 @@ import type { OpenRouterFetcher } from './lib/openrouter.js';
 import { createAiRoutes } from './routes/ai.js';
 import { createAuthRoutes } from './routes/auth.js';
 import { createCollectorRoutes } from './routes/collector.js';
+import { createGroupListRoutes } from './routes/groupLists.js';
 import { createGroupRoutes } from './routes/groups.js';
 import { createPostAndFeedRoutes } from './routes/posts.js';
 import { createSettingsRoutes } from './routes/settings.js';
@@ -30,6 +31,7 @@ export function createApp(options?: {
   app.route('/api/auth', createAuthRoutes());
   app.route('/api', createCollectorRoutes({ imageFetcher: options?.imageFetcher }));
   app.route('/api/groups', createGroupRoutes());
+  app.route('/api/group-lists', createGroupListRoutes());
   app.route('/api', createPostAndFeedRoutes());
   app.route('/api', createAiRoutes({ openRouterFetcher: options?.openRouterFetcher }));
   app.route('/api/tokens', createTokenRoutes());

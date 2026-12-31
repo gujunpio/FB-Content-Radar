@@ -38,14 +38,40 @@ export type CollectorMode = z.infer<typeof CollectorModeSchema>;
 export const CollectorStatusSchema = z.enum(['idle', 'scanning', 'paused', 'stopped', 'error']);
 export type CollectorStatus = z.infer<typeof CollectorStatusSchema>;
 
-export const FeedWindowSchema = z.enum(['24h', '3d', '7d']);
+export const FeedWindowSchema = z.enum(['24h', '3d', '7d', '14d', '30d']);
 export type FeedWindow = z.infer<typeof FeedWindowSchema>;
 
 export const FEED_WINDOW_HOURS: Record<FeedWindow, number> = {
   '24h': 24,
   '3d': 72,
   '7d': 168,
+  '14d': 336,
+  '30d': 720,
 };
+
+export const FEED_WINDOW_DAYS: Record<FeedWindow, number> = {
+  '24h': 1,
+  '3d': 3,
+  '7d': 7,
+  '14d': 14,
+  '30d': 30,
+};
+
+export const ActiveScopeSchema = z.object({
+  mode: z.enum(['all', 'list', 'group']).default('all'),
+  listId: z.string().nullable().default(null),
+  groupId: z.string().nullable().default(null),
+  activatedAt: z.iso.datetime({ offset: true }).nullable().default(null),
+});
+export type ActiveScope = z.infer<typeof ActiveScopeSchema>;
+
+export const TvTopLimitSchema = z.union([
+  z.literal(10),
+  z.literal(20),
+  z.literal(30),
+  z.literal(50),
+]);
+export type TvTopLimit = z.infer<typeof TvTopLimitSchema>;
 
 /**
  * Canonical post payload shared between collector and Worker ingest (Section 8).
@@ -79,12 +105,17 @@ export const IngestBatchSchema = z.object({
 export type IngestBatch = z.infer<typeof IngestBatchSchema>;
 
 /**
- * Collector heartbeat payload (Section 7 & 8).
+ * Collector heartbeat payload with optional live scan telemetry.
  */
 export const CollectorHeartbeatSchema = z.object({
   mode: CollectorModeSchema,
   status: CollectorStatusSchema,
   stopReason: z.string().max(500).nullable().optional(),
+  currentGroupId: z.string().max(128).nullable().optional(),
+  currentGroupName: z.string().max(200).nullable().optional(),
+  groupsScannedToday: z.number().int().nonnegative().optional(),
+  avgSecondsPerGroup: z.number().min(1).max(600).optional(),
+  maxPostAgeDays: z.number().int().min(1).max(30).optional(),
 });
 export type CollectorHeartbeat = z.infer<typeof CollectorHeartbeatSchema>;
 

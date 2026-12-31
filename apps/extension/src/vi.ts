@@ -5,56 +5,61 @@
 
 export const VI = {
   appTitle: 'Group Trend Radar',
-  phaseBadge: 'Collector',
-  assistModeLabel: 'Ghi nhận tự động khi bạn lướt nhóm',
-  assistModeOn: 'Đang bật',
-  assistModeOff: 'Đang tắt',
+  phaseBadge: 'Bộ thu thập',
   modeSection: {
-    heading: 'Chế độ thu thập',
-    assist: 'Hỗ trợ (Assist)',
-    auto: 'Tự động (Auto)',
+    heading: 'Điều khiển & Trạng thái quét',
+    assist: 'Hỗ trợ (quét khi bạn tự lướt)',
+    auto: 'Tự động (Auto chạy nền)',
     statusLabel: 'Trạng thái',
     statuses: {
-      idle: 'Sẵn sàng',
+      idle: 'Đang chạy · Sẵn sàng',
       scanning: 'Đang quét nhóm...',
       paused: 'Tạm dừng',
-      stopped: 'ĐÃ DỪNG AN TOÀN',
+      stopped: 'Đã dừng',
       error: 'Có lỗi',
+    },
+    startBtn: '▶ Bắt đầu quét',
+    stopBtn: '⏹ Dừng lại',
+    scanningGroup: (name: string) => `Đang quét: ${name}`,
+    idleHintAuto: 'Đang trực chờ quét nhóm tiếp theo theo danh sách đã nạp.',
+    idleHintAssist: 'Đang bật chế độ Hỗ trợ — hãy mở nhóm Facebook và lướt để thu thập.',
+    stoppedHint: 'Bộ thu thập đang dừng. Bấm "Bắt đầu quét" để tiếp tục.',
+    roundProgress: (scopeName: string, round: number, done: number, total: number, pct: number) =>
+      `${scopeName} · Lượt ${round} (${done}/${total} nhóm · ${pct}%)`,
+    speedSummary: (avgSec: number, ageDays: number) => {
+      const perHour = Math.max(1, Math.round(3600 / Math.max(5, avgSec)));
+      return `Tốc độ: ~${avgSec}s/nhóm (~${perHour} nhóm/giờ) · Lấy bài ${ageDays} ngày trở lại`;
     },
     todayProgress: (done: number, cap: number, continuous: boolean) =>
       continuous || cap === 0
-        ? `Hôm nay: ${done} nhóm (chạy liên tục · không giới hạn)`
+        ? `Hôm nay: ${done} nhóm (liên tục)`
         : `Hôm nay: ${done}/${cap} nhóm`,
-    sessionProgress: (done: number, limit: number, continuous: boolean) =>
-      continuous ? 'Không nghỉ giữa phiên (hết công suất)' : `Phiên hiện tại: ${done}/${limit}`,
-    continuousToggleLabel: 'Chạy liên tục không dừng (mặc định · tắt nghỉ giữa phiên & khung giờ)',
-    queuePending: (count: number) => `Hàng đợi gửi lên máy chủ: ${count} gói`,
+    queuePending: (count: number) => `Hàng đợi gửi máy chủ: ${count} gói`,
+    continuousToggleLabel: 'Chạy liên tục không dừng (mặc định · tắt nghỉ giữa phiên)',
     breakUntil: (timeStr: string) => `Đang nghỉ giữa phiên đến ${timeStr}`,
-    manualResume: 'Tiếp tục thủ công',
-    manualStop: 'Dừng khẩn cấp',
-    uploadNow: 'Gửi hàng đợi ngay',
+    manualResume: 'Tiếp tục quét lại',
+    uploadNow: 'Đẩy hàng đợi lên máy chủ',
     stoppedNotice: (reason: string | null) =>
-      `Đã dừng toàn bộ thu thập theo luật an toàn${reason ? ` (${reason})` : ''}. Chỉ tiếp tục sau khi bạn kiểm tra và bấm nút thủ công.`,
+      `Bộ thu thập đang dừng${reason ? ` (lý do: ${reason})` : ''}. Kiểm tra Facebook rồi bấm "Tiếp tục quét lại".`,
   },
   autoSettings: {
-    summary: 'Cài đặt máy chủ & tốc độ (Auto)',
+    summary: 'Cài đặt máy chủ & tốc độ quét',
     workerUrlLabel: 'Địa chỉ Cloudflare Worker (URL)',
     workerUrlPlaceholder: 'https://group-trend-radar.<subdomain>.workers.dev',
     ingestTokenLabel: 'Ingest Token (tạo trong trang Cài đặt web)',
-    activeHoursLabel: 'Khung giờ hoạt động (giờ VN)',
     dailyCapLabel: 'Giới hạn nhóm/ngày (khi tắt chạy liên tục; 0 = không giới hạn)',
     sessionLimitLabel: 'Số nhóm mỗi phiên trước khi nghỉ (khi bật nghỉ)',
     breakMinLabel: 'Nghỉ tối thiểu (phút, khi bật nghỉ)',
     breakMaxLabel: 'Nghỉ tối đa (phút, khi bật nghỉ)',
     maxPostsLabel: 'Tối đa bài/nhóm',
     maxDurationLabel: 'Thời gian tối đa/nhóm (giây)',
-    maxPostAgeDaysLabel: 'Chỉ quét bài trong vòng (ngày, 1–30)',
+    maxPostAgeDaysLabel: 'Quét bài trong vòng (ngày, 1–30)',
     saveBtn: 'Lưu cài đặt',
     saved: 'Đã lưu cài đặt bộ thu thập.',
     invalidUrl: 'Địa chỉ Worker phải bắt đầu bằng https:// hoặc http://127.0.0.1 / localhost.',
   },
-  currentTabHeading: 'Trang hiện tại',
-  notOnGroupPage: 'Hãy mở một trang Nhóm Facebook công khai (/groups/...) để thu thập.',
+  currentTabHeading: 'Quét nhanh tab đang mở',
+  notOnGroupPage: 'Mở 1 nhóm Facebook công khai (/groups/...) nếu muốn quét thủ công tab hiện tại.',
   sessionStates: {
     logged_in: 'Đã đăng nhập',
     logged_out: 'Chưa đăng nhập',
@@ -62,25 +67,31 @@ export const VI = {
     unknown: 'Chưa xác định',
   },
   actions: {
-    scanNow: 'Quét màn hình hiện tại',
+    scanNow: 'Quét tab hiện tại',
     scanning: 'Đang quét...',
-    exportJson: 'Xuất báo cáo JSON',
-    exportFixture: 'Lưu mẫu HTML đã làm sạch',
-    clearData: 'Xóa dữ liệu tạm',
-    confirmClear: 'Nhấn lần nữa để xác nhận xóa toàn bộ dữ liệu tạm',
+    exportJson: 'Xuất dữ liệu bài viết (JSON)',
+    exportFixture: 'Xuất mẫu giao diện (HTML sạch)',
+    clearData: 'Xóa bộ nhớ tạm trình duyệt',
+    confirmClear: 'Bấm lần nữa để xác nhận xóa bộ nhớ tạm',
+  },
+  diagnostics: {
+    summary: 'Chẩn đoán kỹ thuật (chỉ dùng khi tỷ lệ đọc thấp)',
+    explainHtml:
+      '• Mẫu giao diện (HTML sạch): Lưu cấu trúc trang Facebook hiện tại (đã tự động xóa thông tin cá nhân). Chỉ cần xuất gửi kỹ thuật sửa bộ chọn khi Facebook đổi giao diện làm tỷ lệ đọc dưới 80%.',
+    explainJson:
+      '• Dữ liệu bài viết (JSON): Xuất danh sách bài viết và chỉ số cục bộ đã đọc trên máy này để đối chiếu kiểm tra.',
   },
   summary: {
-    sectionLabel: 'Tóm tắt kết quả quét',
-    groups: 'Nhóm đã quét',
-    posts: 'Bài viết đã lưu',
-    health: 'Tỷ lệ đọc đạt chuẩn',
-    thresholdNote: 'Mục tiêu đọc đạt chuẩn: ≥ 80% bài có liên kết, nội dung và tương tác.',
-    lowHealthWarning: 'Cảnh báo: Tỷ lệ đọc đạt chuẩn dưới 80%. Hãy xuất mẫu HTML để kiểm tra bộ chọn.',
-    blockedWarning: 'Đã phát hiện tường đăng nhập, checkpoint hoặc chặn. Hệ thống đã dừng và lưu trạng thái.',
+    sectionLabel: 'Tóm tắt kết quả đọc cục bộ',
+    groups: 'Nhóm đã đọc',
+    posts: 'Bài đã đọc',
+    health: 'Tỷ lệ đạt chuẩn',
+    lowHealthWarning:
+      'Tỷ lệ đọc đạt chuẩn đang dưới 80%. Nếu kéo dài, hãy mở mục "Chẩn đoán kỹ thuật" bên dưới và xuất Mẫu giao diện (HTML sạch) để kiểm tra bộ chọn Facebook.',
   },
   groupsTable: {
-    heading: 'Báo cáo từng nhóm (cục bộ)',
-    empty: 'Chưa có bài viết nào được ghi nhận. Mở một nhóm công khai rồi lướt hoặc nhấn "Quét màn hình hiện tại".',
+    heading: 'Lịch sử quét cục bộ trên trình duyệt',
+    empty: 'Chưa có bài viết cục bộ nào được ghi nhận ở phiên này.',
     colGroup: 'Nhóm',
     colState: 'Trạng thái',
     colPosts: 'Bài',
@@ -89,23 +100,24 @@ export const VI = {
       `Link ${permalinkPct}% · Nội dung ${contentPct}% · Tương tác ${metricsPct}%`,
   },
   statusMessages: {
+    started: 'Đã bắt đầu quét! Bộ thu thập đang chạy.',
+    stopped: 'Đã dừng bộ thu thập.',
     scanDone: (captured: number, totalArticles: number, healthPct: number) =>
       `Đã quét ${totalArticles} khung bài: lưu ${captured} bài (đạt chuẩn ${healthPct}%).`,
     scanNoGroup: 'Tab hiện tại không phải trang Nhóm Facebook công khai.',
     scanError: 'Không thể kết nối tới trang Facebook. Hãy tải lại tab nhóm rồi thử lại.',
-    exportJsonDone: (count: number) => `Đã xuất báo cáo JSON gồm ${count} bài viết.`,
-    exportJsonEmpty: 'Chưa có dữ liệu để xuất JSON.',
-    exportFixtureDone: 'Đã lưu mẫu HTML đã làm sạch (không chứa thông tin cá nhân).',
-    exportFixtureError: 'Không thể xuất mẫu HTML từ tab hiện tại.',
-    cleared: 'Đã xóa toàn bộ dữ liệu tạm trên trình duyệt.',
-    resumed: 'Đã mở khóa thủ công. Bộ thu thập sẵn sàng hoạt động.',
-    stopped: 'Đã dừng bộ thu thập theo yêu cầu.',
+    exportJsonDone: (count: number) => `Đã xuất file JSON gồm ${count} bài viết.`,
+    exportJsonEmpty: 'Chưa có dữ liệu cục bộ để xuất JSON.',
+    exportFixtureDone: 'Đã lưu mẫu giao diện HTML đã làm sạch (không chứa thông tin cá nhân).',
+    exportFixtureError: 'Hãy mở một trang nhóm Facebook trước khi xuất mẫu giao diện HTML.',
+    cleared: 'Đã xóa bộ nhớ tạm cục bộ trên trình duyệt.',
+    resumed: 'Đã tiếp tục quét lại!',
     uploaded: (count: number, remaining: number) =>
       `Đã gửi ${count} gói lên máy chủ (còn ${remaining} gói trong hàng đợi).`,
   },
   notifications: {
     stoppedTitle: 'Group Trend Radar đã DỪNG',
     stoppedBody: (reason: string) =>
-      `Bộ thu thập đã tự dừng theo luật an toàn (${reason}). Mở popup extension để kiểm tra và tiếp tục thủ công.`,
+      `Bộ thu thập đã tự dừng theo luật an toàn (${reason}). Mở popup extension để kiểm tra và bấm Bắt đầu quét.`,
   },
 } as const;

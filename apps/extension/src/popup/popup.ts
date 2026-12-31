@@ -90,11 +90,12 @@ function initStaticLabels(): void {
   byId<HTMLElement>('phase-badge').textContent = `${VI.phaseBadge} · v${version}`;
   byId<HTMLButtonElement>('btn-manual-resume').textContent = VI.modeSection.manualResume;
   byId<HTMLElement>('mode-heading').textContent = VI.modeSection.heading;
+  byId<HTMLButtonElement>('btn-start').textContent = VI.modeSection.startBtn;
+  byId<HTMLButtonElement>('btn-stop').textContent = VI.modeSection.stopBtn;
   byId<HTMLElement>('mode-assist-label').textContent = VI.modeSection.assist;
   byId<HTMLElement>('mode-auto-label').textContent = VI.modeSection.auto;
   byId<HTMLElement>('continuous-mode-label').textContent = VI.modeSection.continuousToggleLabel;
   byId<HTMLButtonElement>('btn-upload-now').textContent = VI.modeSection.uploadNow;
-  byId<HTMLButtonElement>('btn-manual-stop').textContent = VI.modeSection.manualStop;
 
   byId<HTMLElement>('settings-summary').textContent = VI.autoSettings.summary;
   byId<HTMLElement>('lbl-worker-url').textContent = VI.autoSettings.workerUrlLabel;
@@ -111,12 +112,17 @@ function initStaticLabels(): void {
 
   byId<HTMLElement>('tab-heading').textContent = VI.currentTabHeading;
   byId<HTMLButtonElement>('btn-scan-now').textContent = VI.actions.scanNow;
-  byId<HTMLButtonElement>('btn-export-fixture').textContent = VI.actions.exportFixture;
+
   byId<HTMLElement>('stats-section').setAttribute('aria-label', VI.summary.sectionLabel);
   byId<HTMLElement>('stat-groups-label').textContent = VI.summary.groups;
   byId<HTMLElement>('stat-posts-label').textContent = VI.summary.posts;
   byId<HTMLElement>('stat-health-label').textContent = VI.summary.health;
-  byId<HTMLElement>('threshold-note').textContent = VI.summary.thresholdNote;
+
+  byId<HTMLElement>('diagnostics-summary').textContent = VI.diagnostics.summary;
+  byId<HTMLElement>('diag-explain-html').textContent = VI.diagnostics.explainHtml;
+  byId<HTMLElement>('diag-explain-json').textContent = VI.diagnostics.explainJson;
+  byId<HTMLButtonElement>('btn-export-fixture').textContent = VI.actions.exportFixture;
+  byId<HTMLButtonElement>('btn-export-json').textContent = VI.actions.exportJson;
   byId<HTMLElement>('groups-heading').textContent = VI.groupsTable.heading;
   byId<HTMLElement>('groups-caption').textContent = VI.groupsTable.heading;
   byId<HTMLElement>('groups-empty').textContent = VI.groupsTable.empty;
@@ -124,7 +130,6 @@ function initStaticLabels(): void {
   byId<HTMLElement>('th-state').textContent = VI.groupsTable.colState;
   byId<HTMLElement>('th-posts').textContent = VI.groupsTable.colPosts;
   byId<HTMLElement>('th-health').textContent = VI.groupsTable.colHealth;
-  byId<HTMLButtonElement>('btn-export-json').textContent = VI.actions.exportJson;
   byId<HTMLButtonElement>('btn-clear').textContent = VI.actions.clearData;
 }
 
@@ -164,9 +169,13 @@ function renderGroupRow(group: GroupFeasibilityReport): HTMLTableRowElement {
 }
 
 function populateSettingsForm(cfg: CollectorConfig): void {
+  const activeEl = document.activeElement;
+  const isEditingForm = activeEl instanceof HTMLInputElement && activeEl.closest('#settings-form');
   byId<HTMLInputElement>('mode-assist').checked = cfg.mode === 'assist';
   byId<HTMLInputElement>('mode-auto').checked = cfg.mode === 'auto';
   byId<HTMLInputElement>('continuous-mode-toggle').checked = cfg.continuousMode;
+  if (isEditingForm) return;
+
   byId<HTMLInputElement>('inp-worker-url').value = cfg.workerBaseUrl;
   byId<HTMLInputElement>('inp-ingest-token').value = cfg.ingestToken;
   byId<HTMLInputElement>('inp-daily-cap').value = String(cfg.dailyCap);
@@ -182,33 +191,84 @@ function renderState(state: StateResponse): void {
   currentReport = state.report;
   currentConfig = state.collectorConfig;
 
-  const toggle = byId<HTMLInputElement>('assist-toggle');
-  const toggleLabel = byId<HTMLLabelElement>('assist-toggle-label');
-  toggle.checked = state.assistEnabled;
-  toggleLabel.textContent = state.assistEnabled ? VI.assistModeOn : VI.assistModeOff;
-  toggleLabel.title = VI.assistModeLabel;
-
   populateSettingsForm(state.collectorConfig);
 
   const runtime = state.collectorRuntime;
+  const isStopped = runtime.status === 'stopped' || Boolean(state.lastBlockedReason);
+  const isRunning =
+    !isStopped &&
+    (state.collectorConfig.mode === 'auto'
+      ? runtime.status === 'scanning' || runtime.status === 'idle'
+      : state.assistEnabled);
+
   const statusPill = byId<HTMLElement>('runtime-status-pill');
-  statusPill.textContent = VI.modeSection.statuses[runtime.status];
-  statusPill.className =
-    runtime.status === 'stopped' || runtime.status === 'error'
-      ? 'pill-danger'
-      : runtime.status === 'scanning'
-        ? 'pill-low'
-        : 'pill-ok';
+  if (isStopped) {
+    statusPill.textContent = VI.modeSection.statuses.stopped;
+    statusPill.className = 'pill-danger';
+  } else if (runtime.status === 'scanning') {
+    statusPill.textContent = VI.modeSection.statuses.scanning;
+    statusPill.className = 'pill-low';
+  } else if (isRunning) {
+    statusPill.textContent = VI.modeSection.statuses.idle;
+    statusPill.className = 'pill-ok';
+  } else {
+    statusPill.textContent = VI.modeSection.statuses.stopped;
+    statusPill.className = 'pill-danger';
+  }
+
+  // Clear Start / Stop buttons state
+  const startBtn = byId<HTMLButtonElement>('btn-start');
+  const stopBtn = byId<HTMLButtonElement>('btn-stop');
+  startBtn.disabled = runtime.status === 'scanning';
+  stopBtn.disabled = isStopped && !state.assistEnabled;
+
+  // Live Activity text
+  const activityEl = byId<HTMLParagraphElement>('live-activity');
+  if (runtime.status === 'scanning' && runtime.activeScan) {
+    activityEl.textContent = VI.modeSection.scanningGroup(runtime.activeScan.groupName);
+    activityEl.className = 'activity-line activity-scanning';
+  } else if (isStopped) {
+    activityEl.textContent = VI.modeSection.stoppedHint;
+    activityEl.className = 'activity-line activity-stopped';
+  } else if (state.collectorConfig.mode === 'auto') {
+    activityEl.textContent = VI.modeSection.idleHintAuto;
+    activityEl.className = 'activity-line';
+  } else {
+    activityEl.textContent = state.assistEnabled
+      ? VI.modeSection.idleHintAssist
+      : VI.modeSection.stoppedHint;
+    activityEl.className = 'activity-line';
+  }
+
+  // Round & Scope Progress Bar synced from Worker
+  const progressWrap = byId<HTMLDivElement>('scope-progress-wrap');
+  if (runtime.scopeTotalGroups > 0 && runtime.scopeName) {
+    progressWrap.hidden = false;
+    byId<HTMLParagraphElement>('scope-progress-text').textContent = VI.modeSection.roundProgress(
+      runtime.scopeName,
+      runtime.scopeCurrentRound,
+      runtime.scopeScannedInRound,
+      runtime.scopeTotalGroups,
+      runtime.scopeProgressPct,
+    );
+    byId<HTMLDivElement>('scope-progress-fill').style.width = `${runtime.scopeProgressPct}%`;
+    byId<HTMLDivElement>('scope-progress-bar-role').setAttribute(
+      'aria-valuenow',
+      String(runtime.scopeProgressPct),
+    );
+  } else {
+    progressWrap.hidden = true;
+  }
+
+  byId<HTMLParagraphElement>('runtime-speed').textContent = VI.modeSection.speedSummary(
+    runtime.avgSecondsPerGroup || 35,
+    state.collectorConfig.maxPostAgeDays,
+  );
 
   byId<HTMLParagraphElement>('runtime-metrics').textContent = [
     VI.modeSection.todayProgress(
       runtime.groupsScannedToday,
       state.collectorConfig.dailyCap,
-      state.collectorConfig.continuousMode,
-    ),
-    VI.modeSection.sessionProgress(
-      runtime.groupsInCurrentSession,
-      state.collectorConfig.sessionGroupLimit,
       state.collectorConfig.continuousMode,
     ),
     VI.modeSection.queuePending(state.uploadQueueCount),
@@ -228,8 +288,9 @@ function renderState(state: StateResponse): void {
 
   const blockedBanner = byId<HTMLDivElement>('blocked-banner');
   const blockedText = byId<HTMLParagraphElement>('blocked-banner-text');
-  const isStopped = runtime.status === 'stopped' || Boolean(state.lastBlockedReason);
-  if (isStopped) {
+  const showStoppedBanner =
+    isStopped && runtime.stopReason !== 'manual_stop' && Boolean(runtime.stopReason ?? state.lastBlockedReason);
+  if (showStoppedBanner) {
     blockedText.textContent = VI.modeSection.stoppedNotice(
       runtime.stopReason ?? state.lastBlockedReason,
     );
@@ -327,13 +388,13 @@ async function refreshTabContext(): Promise<void> {
 document.addEventListener('DOMContentLoaded', () => {
   initStaticLabels();
 
-  const toggle = byId<HTMLInputElement>('assist-toggle');
+  const startBtn = byId<HTMLButtonElement>('btn-start');
+  const stopBtn = byId<HTMLButtonElement>('btn-stop');
   const modeAssist = byId<HTMLInputElement>('mode-assist');
   const modeAuto = byId<HTMLInputElement>('mode-auto');
   const continuousToggle = byId<HTMLInputElement>('continuous-mode-toggle');
   const settingsForm = byId<HTMLFormElement>('settings-form');
   const resumeBtn = byId<HTMLButtonElement>('btn-manual-resume');
-  const stopBtn = byId<HTMLButtonElement>('btn-manual-stop');
   const uploadBtn = byId<HTMLButtonElement>('btn-upload-now');
   const scanBtn = byId<HTMLButtonElement>('btn-scan-now');
   const fixtureBtn = byId<HTMLButtonElement>('btn-export-fixture');
@@ -351,12 +412,18 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
-  toggle.addEventListener('change', () => {
+  startBtn.addEventListener('click', () => {
     void (async () => {
-      await chrome.runtime.sendMessage({
-        type: 'SET_ASSIST_ENABLED',
-        enabled: toggle.checked,
-      });
+      await chrome.runtime.sendMessage({ type: 'START_COLLECTOR' });
+      setLiveStatus(VI.statusMessages.started);
+      await refreshState();
+    })();
+  });
+
+  stopBtn.addEventListener('click', () => {
+    void (async () => {
+      await chrome.runtime.sendMessage({ type: 'MANUAL_STOP' });
+      setLiveStatus(VI.statusMessages.stopped);
       await refreshState();
     })();
   });
@@ -423,14 +490,6 @@ document.addEventListener('DOMContentLoaded', () => {
     void (async () => {
       await chrome.runtime.sendMessage({ type: 'MANUAL_RESUME' });
       setLiveStatus(VI.statusMessages.resumed);
-      await refreshState();
-    })();
-  });
-
-  stopBtn.addEventListener('click', () => {
-    void (async () => {
-      await chrome.runtime.sendMessage({ type: 'MANUAL_STOP' });
-      setLiveStatus(VI.statusMessages.stopped);
       await refreshState();
     })();
   });
@@ -539,4 +598,9 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   void Promise.all([refreshState(), refreshTabContext()]);
+
+  // Live refresh while popup is open so user sees currently scanning group & progress %
+  window.setInterval(() => {
+    void refreshState();
+  }, 2500);
 });

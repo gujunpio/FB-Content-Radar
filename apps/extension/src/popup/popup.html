@@ -12,10 +12,7 @@
       <h1 id="app-title">Group Trend Radar</h1>
       <span id="phase-badge" class="badge"></span>
     </div>
-    <div class="toggle-wrap">
-      <input id="assist-toggle" type="checkbox">
-      <label id="assist-toggle-label" for="assist-toggle"></label>
-    </div>
+    <span id="runtime-status-pill" class="pill-ok"></span>
   </header>
 
   <main>
@@ -25,31 +22,49 @@
     </div>
     <div id="low-health-banner" class="banner banner-warn" role="status" hidden></div>
 
-    <!-- Collector Mode & Live Status (Phase 3) -->
+    <!-- Primary Control & Live Scan Progress -->
     <section class="card" aria-labelledby="mode-heading">
       <div class="card-row">
         <h2 id="mode-heading"></h2>
-        <span id="runtime-status-pill" class="pill-ok"></span>
       </div>
+
+      <div class="control-buttons">
+        <button id="btn-start" type="button" class="btn btn-primary"></button>
+        <button id="btn-stop" type="button" class="btn btn-danger-ghost"></button>
+      </div>
+
+      <p id="live-activity" class="activity-line"></p>
+
+      <!-- Round & Progress Bar synced from Worker -->
+      <div id="scope-progress-wrap" class="progress-wrap" hidden>
+        <p id="scope-progress-text" class="progress-text"></p>
+        <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="scope-progress-bar-role">
+          <div id="scope-progress-fill" class="progress-fill" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <p id="runtime-speed" class="muted"></p>
+      <p id="runtime-metrics" class="muted"></p>
+      <p id="runtime-break" class="muted" hidden></p>
+
       <div class="mode-switch" role="radiogroup" aria-labelledby="mode-heading">
-        <label for="mode-assist" class="mode-option">
-          <input id="mode-assist" type="radio" name="collector-mode" value="assist">
-          <span id="mode-assist-label"></span>
-        </label>
         <label for="mode-auto" class="mode-option">
           <input id="mode-auto" type="radio" name="collector-mode" value="auto">
           <span id="mode-auto-label"></span>
         </label>
+        <label for="mode-assist" class="mode-option">
+          <input id="mode-assist" type="radio" name="collector-mode" value="assist">
+          <span id="mode-assist-label"></span>
+        </label>
       </div>
-      <div class="toggle-wrap" style="margin-bottom: 8px;">
+
+      <div class="toggle-wrap">
         <input id="continuous-mode-toggle" type="checkbox">
         <label id="continuous-mode-label" for="continuous-mode-toggle"></label>
       </div>
-      <p id="runtime-metrics" class="muted"></p>
-      <p id="runtime-break" class="muted" hidden></p>
-      <div class="action-row">
+
+      <div class="action-row" style="margin-top: 8px;">
         <button id="btn-upload-now" type="button" class="btn btn-secondary"></button>
-        <button id="btn-manual-stop" type="button" class="btn btn-danger-ghost"></button>
       </div>
     </section>
 
@@ -65,7 +80,19 @@
           <label id="lbl-ingest-token" for="inp-ingest-token"></label>
           <input id="inp-ingest-token" type="password" autocomplete="off">
         </div>
+        <div class="field">
+          <label id="lbl-max-post-age-days" for="inp-max-post-age-days"></label>
+          <input id="inp-max-post-age-days" type="number" min="1" max="30" required>
+        </div>
         <div class="field-grid">
+          <div class="field">
+            <label id="lbl-max-posts" for="inp-max-posts"></label>
+            <input id="inp-max-posts" type="number" min="5" max="50" required>
+          </div>
+          <div class="field">
+            <label id="lbl-max-duration" for="inp-max-duration"></label>
+            <input id="inp-max-duration" type="number" min="15" max="300" required>
+          </div>
           <div class="field">
             <label id="lbl-daily-cap" for="inp-daily-cap"></label>
             <input id="inp-daily-cap" type="number" min="0" max="10000" required>
@@ -82,29 +109,17 @@
             <label id="lbl-break-max" for="inp-break-max"></label>
             <input id="inp-break-max" type="number" min="0" max="180" required>
           </div>
-          <div class="field">
-            <label id="lbl-max-posts" for="inp-max-posts"></label>
-            <input id="inp-max-posts" type="number" min="5" max="50" required>
-          </div>
-          <div class="field">
-            <label id="lbl-max-duration" for="inp-max-duration"></label>
-            <input id="inp-max-duration" type="number" min="15" max="300" required>
-          </div>
-        </div>
-        <div class="field">
-          <label id="lbl-max-post-age-days" for="inp-max-post-age-days"></label>
-          <input id="inp-max-post-age-days" type="number" min="1" max="30" required>
         </div>
         <button id="btn-save-settings" type="submit" class="btn btn-primary"></button>
       </form>
     </details>
 
+    <!-- Quick Scan Current Tab -->
     <section class="card" aria-labelledby="tab-heading">
       <h2 id="tab-heading"></h2>
       <p id="tab-status" class="muted"></p>
       <div class="action-row">
-        <button id="btn-scan-now" type="button" class="btn btn-primary"></button>
-        <button id="btn-export-fixture" type="button" class="btn btn-secondary"></button>
+        <button id="btn-scan-now" type="button" class="btn btn-secondary"></button>
       </div>
     </section>
 
@@ -123,34 +138,42 @@
       </div>
     </section>
 
-    <p id="threshold-note" class="note"></p>
-
-    <section class="card" aria-labelledby="groups-heading">
-      <h2 id="groups-heading"></h2>
-      <p id="groups-empty" class="muted"></p>
-      <div id="groups-table-wrap" class="table-wrap" hidden>
-        <table>
-          <caption class="visually-hidden" id="groups-caption"></caption>
-          <thead>
-            <tr>
-              <th scope="col" id="th-group"></th>
-              <th scope="col" id="th-state"></th>
-              <th scope="col" id="th-posts"></th>
-              <th scope="col" id="th-health"></th>
-            </tr>
-          </thead>
-          <tbody id="groups-tbody"></tbody>
-        </table>
+    <!-- Collapsible Technical Diagnostics (JSON vs HTML explained simply) -->
+    <details class="card settings-details" id="diagnostics-details">
+      <summary id="diagnostics-summary" class="settings-summary"></summary>
+      <div class="diagnostics-body">
+        <p id="diag-explain-html" class="muted"></p>
+        <p id="diag-explain-json" class="muted"></p>
+        <div class="action-row">
+          <button id="btn-export-fixture" type="button" class="btn btn-secondary"></button>
+          <button id="btn-export-json" type="button" class="btn btn-secondary"></button>
+        </div>
+        <div class="diag-table-section">
+          <h3 id="groups-heading" class="sub-heading"></h3>
+          <p id="groups-empty" class="muted"></p>
+          <div id="groups-table-wrap" class="table-wrap" hidden>
+            <table>
+              <caption class="visually-hidden" id="groups-caption"></caption>
+              <thead>
+                <tr>
+                  <th scope="col" id="th-group"></th>
+                  <th scope="col" id="th-state"></th>
+                  <th scope="col" id="th-posts"></th>
+                  <th scope="col" id="th-health"></th>
+                </tr>
+              </thead>
+              <tbody id="groups-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="action-row" style="margin-top: 8px;">
+          <button id="btn-clear" type="button" class="btn btn-danger-ghost"></button>
+        </div>
       </div>
-    </section>
+    </details>
 
     <p id="live-status" class="live-status" aria-live="polite"></p>
   </main>
-
-  <footer class="app-footer">
-    <button id="btn-export-json" type="button" class="btn btn-primary"></button>
-    <button id="btn-clear" type="button" class="btn btn-danger-ghost"></button>
-  </footer>
 
   <script type="module" src="popup.js"></script>
 </body>

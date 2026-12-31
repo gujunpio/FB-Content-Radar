@@ -119,6 +119,11 @@ async function sendHeartbeatToWorker(
         mode: config.mode,
         status: runtime.status,
         stopReason: runtime.stopReason,
+        currentGroupId: runtime.activeScan?.groupId ?? null,
+        currentGroupName: runtime.activeScan?.groupName ?? null,
+        groupsScannedToday: runtime.groupsScannedToday,
+        avgSecondsPerGroup: runtime.avgSecondsPerGroup,
+        maxPostAgeDays: config.maxPostAgeDays,
       }),
     });
 
@@ -238,8 +243,26 @@ async function runAutoSchedulerTick(): Promise<void> {
     }
     const data = (await res.json()) as {
       group: { id: string; fbUrl: string; name: string } | null;
+      scopeProgress?: {
+        scopeName: string;
+        totalGroups: number;
+        scannedInCurrentRound: number;
+        currentRound: number;
+        progressPct: number;
+      };
     };
     nextGroup = data.group;
+    if (data.scopeProgress) {
+      runtime = {
+        ...runtime,
+        scopeName: data.scopeProgress.scopeName,
+        scopeTotalGroups: data.scopeProgress.totalGroups,
+        scopeScannedInRound: data.scopeProgress.scannedInCurrentRound,
+        scopeCurrentRound: data.scopeProgress.currentRound,
+        scopeProgressPct: data.scopeProgress.progressPct,
+      };
+      await saveCollectorRuntimeState(runtime);
+    }
   } catch (error) {
     console.warn('[GTR background] Failed to query /api/collector/next:', error);
     return;
@@ -256,6 +279,7 @@ async function runAutoSchedulerTick(): Promise<void> {
   }
 
   const tabId = createdTab.id;
+  const scanStartedMs = Date.now();
   runtime = {
     ...runtime,
     status: 'scanning',
@@ -265,11 +289,12 @@ async function runAutoSchedulerTick(): Promise<void> {
       groupUrl: nextGroup.fbUrl,
       groupName: nextGroup.name,
       tabId,
-      startedAt: new Date().toISOString(),
+      startedAt: new Date(scanStartedMs).toISOString(),
     },
   };
   await saveCollectorRuntimeState(runtime);
   await updateActionBadge(phase0State, runtime);
+  void sendHeartbeatToWorker(config, runtime);
 
   let scanResult: AutoScrollScanResult | null = null;
   try {
@@ -324,7 +349,23 @@ async function runAutoSchedulerTick(): Promise<void> {
         stoppedBy: 'load_failed',
       };
 
-  const { nextState, triggeredStop } = applyGroupScanFinished(runtime, config, outcome);
+  const durationSec = Math.max(5, Math.min(600, Math.round((Date.now() - scanStartedMs) / 1000)));
+  const prevAvg = runtime.avgSecondsPerGroup || 35;
+  const nextAvg = Math.max(
+    5,
+    Math.min(600, Math.round(prevAvg * 0.7 + durationSec * 0.3)),
+  );
+
+  const { nextState: rawNextState, triggeredStop } = applyGroupScanFinished(
+    runtime,
+    config,
+    outcome,
+  );
+  const nextState: CollectorRuntimeState = {
+    ...rawNextState,
+    lastScanDurationSeconds: durationSec,
+    avgSecondsPerGroup: nextAvg,
+  };
   await saveCollectorRuntimeState(nextState);
 
   if (!triggeredStop) {
@@ -539,6 +580,30 @@ chrome.runtime.onMessage.addListener((rawMessage, _sender, sendResponse) => {
         return;
       }
 
+      if (message.type === 'START_COLLECTOR') {
+        const [phase0, config, runtime] = await Promise.all([
+          loadStorageState(),
+          loadCollectorConfig(),
+          loadCollectorRuntimeState(),
+        ]);
+        const resumed = applyManualResume(runtime);
+        const clearedPhase0: Phase0StorageState = {
+          ...phase0,
+          assistEnabled: true,
+          lastBlockedReason: null,
+        };
+        await ensureCoreAlarms();
+        await saveCollectorRuntimeState(resumed);
+        await saveStorageState(clearedPhase0);
+        await updateActionBadge(clearedPhase0, resumed);
+        await sendHeartbeatToWorker(config, resumed);
+        if (config.mode === 'auto') {
+          void runAutoSchedulerTick();
+        }
+        sendResponse({ ok: true, collectorRuntime: resumed, assistEnabled: true });
+        return;
+      }
+
       if (message.type === 'MANUAL_RESUME') {
         const [phase0, config, runtime] = await Promise.all([
           loadStorageState(),
@@ -568,10 +633,15 @@ chrome.runtime.onMessage.addListener((rawMessage, _sender, sendResponse) => {
           loadCollectorRuntimeState(),
         ]);
         const stopped = applyImmediateStop(runtime, 'manual_stop');
+        const nextPhase0: Phase0StorageState = {
+          ...phase0,
+          assistEnabled: false,
+        };
         await saveCollectorRuntimeState(stopped);
-        await updateActionBadge(phase0, stopped);
+        await saveStorageState(nextPhase0);
+        await updateActionBadge(nextPhase0, stopped);
         await sendHeartbeatToWorker(config, stopped);
-        sendResponse({ ok: true, collectorRuntime: stopped });
+        sendResponse({ ok: true, collectorRuntime: stopped, assistEnabled: false });
         return;
       }
 

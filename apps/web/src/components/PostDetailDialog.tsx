@@ -5,6 +5,7 @@ import { VI } from '../vi.js';
 
 interface PostDetailDialogProps {
   post: RankedPostItem | null;
+  canManage: boolean;
   onClose: () => void;
   onTogglePin: (post: RankedPostItem) => Promise<void>;
   onToggleHide: (post: RankedPostItem) => Promise<void>;
@@ -12,6 +13,7 @@ interface PostDetailDialogProps {
 
 export function PostDetailDialog({
   post,
+  canManage,
   onClose,
   onTogglePin,
   onToggleHide,
@@ -39,24 +41,26 @@ export function PostDetailDialog({
         dialog.showModal();
       }
       let cancelled = false;
-      void api
-        .getPostGenerations(post.id)
-        .then((res) => {
-          if (!cancelled) {
-            setGenerations(res.generations);
-            setSelectedGenId(res.generations[0]?.id ?? null);
-          }
-        })
-        .catch(() => {
-          // Non-fatal
-        });
+      if (canManage) {
+        void api
+          .getPostGenerations(post.id)
+          .then((res) => {
+            if (!cancelled) {
+              setGenerations(res.generations);
+              setSelectedGenId(res.generations[0]?.id ?? null);
+            }
+          })
+          .catch(() => {
+            // Non-fatal
+          });
+      }
       return () => {
         cancelled = true;
       };
     } else if (dialog.open) {
       dialog.close();
     }
-  }, [post]);
+  }, [post, canManage]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -355,30 +359,34 @@ export function PostDetailDialog({
             >
               {VI.explore.drawer.copyText}
             </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handlePin}
-              className="min-h-10 rounded-[100px] border border-meta-hairline bg-meta-canvas px-4 py-2 text-[13px] font-bold text-meta-ink hover:bg-meta-warning/20 cursor-pointer disabled:opacity-50"
-            >
-              {post.pinned ? VI.explore.drawer.unpin : VI.explore.drawer.pin}
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleHide}
-              className="min-h-10 rounded-[100px] border border-meta-critical/40 bg-meta-canvas px-4 py-2 text-[13px] font-bold text-meta-critical hover:bg-meta-critical/10 cursor-pointer disabled:opacity-50"
-            >
-              {post.hidden ? VI.explore.drawer.unhide : VI.explore.drawer.hide}
-            </button>
-            <button
-              type="button"
-              disabled={generatingAi}
-              onClick={() => void handleGenerateAi()}
-              className="min-h-10 ml-auto rounded-[100px] bg-meta-primary px-5 py-2 text-[13px] font-bold tracking-[-0.14px] text-meta-canvas hover:bg-meta-primary-deep cursor-pointer disabled:bg-meta-disabled"
-            >
-              {generatingAi ? VI.explore.drawer.generatingAi : VI.explore.drawer.generateAi}
-            </button>
+            {canManage && (
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handlePin}
+                  className="min-h-10 rounded-[100px] border border-meta-hairline bg-meta-canvas px-4 py-2 text-[13px] font-bold text-meta-ink hover:bg-meta-warning/20 cursor-pointer disabled:opacity-50"
+                >
+                  {post.pinned ? VI.explore.drawer.unpin : VI.explore.drawer.pin}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleHide}
+                  className="min-h-10 rounded-[100px] border border-meta-critical/40 bg-meta-canvas px-4 py-2 text-[13px] font-bold text-meta-critical hover:bg-meta-critical/10 cursor-pointer disabled:opacity-50"
+                >
+                  {post.hidden ? VI.explore.drawer.unhide : VI.explore.drawer.hide}
+                </button>
+                <button
+                  type="button"
+                  disabled={generatingAi}
+                  onClick={() => void handleGenerateAi()}
+                  className="min-h-10 ml-auto rounded-[100px] bg-meta-primary px-5 py-2 text-[13px] font-bold tracking-[-0.14px] text-meta-canvas hover:bg-meta-primary-deep cursor-pointer disabled:bg-meta-disabled"
+                >
+                  {generatingAi ? VI.explore.drawer.generatingAi : VI.explore.drawer.generateAi}
+                </button>
+              </>
+            )}
           </footer>
         </div>
       )}

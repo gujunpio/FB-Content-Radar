@@ -1,75 +1,142 @@
 import type { FeedWindow } from '@group-trend-radar/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PostDetailDialog } from '../components/PostDetailDialog.js';
-import { api, type GroupItem, type RankedPostItem } from '../lib/api.js';
-import { formatMetric, formatRelativeAgeVi } from '../lib/format.js';
+import {
+  api,
+  type AuthUser,
+  type GroupItem,
+  type GroupListItem,
+  type RankedPostItem,
+  type ScopeProgressInfo,
+} from '../lib/api.js';
+import { formatEtaVi, formatMetric, formatRelativeAgeVi, formatVnTime } from '../lib/format.js';
 import { VI } from '../vi.js';
 
-export function ExplorePage() {
-  const [windowKey, setWindowKey] = useState<FeedWindow>('3d');
+const AUTO_REFRESH_MS = 60_000; // 60 seconds silent auto-refresh for Explore visitors
+
+interface ExplorePageProps {
+  user: AuthUser | null;
+}
+
+export function ExplorePage({ user }: ExplorePageProps) {
+  const [windowKey, setWindowKey] = useState<FeedWindow>('7d');
+  const [listId, setListId] = useState('');
   const [groupId, setGroupId] = useState('');
   const [tag, setTag] = useState('');
   const [type, setType] = useState('');
   const [sort, setSort] = useState('hot');
   const [q, setQ] = useState('');
   const [includeHidden, setIncludeHidden] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(true);
 
   const [groups, setGroups] = useState<GroupItem[]>([]);
+  const [groupLists, setGroupLists] = useState<GroupListItem[]>([]);
+  const [progress, setProgress] = useState<ScopeProgressInfo | null>(null);
   const [posts, setPosts] = useState<RankedPostItem[]>([]);
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
   const [selectedPost, setSelectedPost] = useState<RankedPostItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const visibleGroups = useMemo(() => {
+    if (!listId) return groups;
+    const chosenList = groupLists.find((l) => l.id === listId);
+    if (!chosenList) return groups;
+    const memberSet = new Set(chosenList.groupIds);
+    return groups.filter((g) => memberSet.has(g.id));
+  }, [groups, groupLists, listId]);
+
   const allTags = useMemo(() => {
     const set = new Set<string>();
-    for (const g of groups) {
+    for (const g of visibleGroups) {
       for (const t of g.tags) {
         set.add(t);
       }
     }
     return Array.from(set).sort();
-  }, [groups]);
+  }, [visibleGroups]);
 
   useEffect(() => {
     void (async () => {
       try {
-        const res = await api.getGroups();
-        setGroups(res.groups);
+        const [groupsRes, listsRes] = await Promise.all([
+          api.getGroups(),
+          api.getGroupLists(),
+        ]);
+        setGroups(groupsRes.groups);
+        setGroupLists(listsRes.lists);
+        setProgress(listsRes.progress);
       } catch {
         // non-fatal for filter options
       }
     })();
   }, []);
 
-  const loadPosts = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await api.getPosts({
-        window: windowKey,
-        group: groupId || undefined,
-        tag: tag || undefined,
-        type: type || undefined,
-        sort,
-        q: q.trim() || undefined,
-        includeHidden,
-      });
-      setPosts(res.posts);
-    } catch {
-      setError(VI.common.errorGeneric);
-    } finally {
-      setLoading(false);
-    }
-  }, [windowKey, groupId, tag, type, sort, q, includeHidden]);
+  const loadPosts = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setLoading(true);
+      }
+      setError(null);
+      try {
+        const res = await api.getPosts({
+          window: windowKey,
+          listId: listId || undefined,
+          group: groupId || undefined,
+          tag: tag || undefined,
+          type: type || undefined,
+          sort,
+          q: q.trim() || undefined,
+          includeHidden: user ? includeHidden : false,
+        });
+        setPosts(res.posts);
+        setLastRefreshedAt(res.updatedAt);
+        if (res.progress) {
+          setProgress(res.progress);
+        }
+      } catch {
+        if (!silent) {
+          setError(VI.common.errorGeneric);
+        }
+      } finally {
+        if (!silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [windowKey, listId, groupId, tag, type, sort, q, includeHidden, user],
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void loadPosts();
+      void loadPosts(false);
     }, 150);
     return () => window.clearTimeout(timer);
   }, [loadPosts]);
 
+  // Periodic silent auto-refresh so visitors never miss freshly scraped posts
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadPosts(true);
+      }
+    }, AUTO_REFRESH_MS);
+    return () => window.clearInterval(id);
+  }, [autoRefresh, loadPosts]);
+
+  const handleListChange = (nextListId: string) => {
+    setListId(nextListId);
+    if (nextListId && groupId) {
+      const target = groupLists.find((l) => l.id === nextListId);
+      if (target && !target.groupIds.includes(groupId)) {
+        setGroupId('');
+      }
+    }
+  };
+
   const handleTogglePin = async (post: RankedPostItem) => {
+    if (!user) return;
     const updated = await api.patchPost(post.id, { pinned: !post.pinned });
     setPosts((prev) =>
       prev.map((p) => (p.id === post.id ? { ...p, pinned: updated.pinned } : p)),
@@ -78,6 +145,7 @@ export function ExplorePage() {
   };
 
   const handleToggleHide = async (post: RankedPostItem) => {
+    if (!user) return;
     const updated = await api.patchPost(post.id, { hidden: !post.hidden });
     setPosts((prev) =>
       includeHidden
@@ -88,19 +156,87 @@ export function ExplorePage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-[28px] font-medium leading-[1.21] text-meta-ink-deep">
-          {VI.explore.title}
-        </h1>
-        <button
-          type="button"
-          onClick={() => void loadPosts()}
-          className="min-h-10 rounded-[100px] border-2 border-[rgba(10,19,23,0.12)] bg-meta-canvas px-5 py-2 text-[14px] font-bold tracking-[-0.14px] text-meta-ink-deep hover:border-meta-ink-deep cursor-pointer"
-        >
-          {VI.common.refresh}
-        </button>
+        <div>
+          <h1 className="text-[28px] font-medium leading-[1.21] text-meta-ink-deep">
+            {VI.explore.title}
+          </h1>
+          {lastRefreshedAt && (
+            <p className="mt-0.5 text-[12px] text-meta-steel">
+              {VI.explore.lastRefreshed(formatVnTime(lastRefreshedAt))} · {posts.length} bài viết trong{' '}
+              {VI.explore.windows[windowKey]}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setAutoRefresh((v) => !v)}
+            className={`min-h-10 rounded-[100px] border px-4 py-2 text-[13px] font-bold tracking-[-0.14px] transition-colors cursor-pointer ${
+              autoRefresh
+                ? 'border-meta-success/40 bg-meta-success/10 text-meta-success'
+                : 'border-meta-hairline bg-meta-canvas text-meta-steel'
+            }`}
+          >
+            {autoRefresh ? `● ${VI.explore.autoRefreshOn}` : VI.explore.autoRefreshOff}
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadPosts(false)}
+            className="min-h-10 rounded-[100px] border-2 border-[rgba(10,19,23,0.12)] bg-meta-canvas px-5 py-2 text-[14px] font-bold tracking-[-0.14px] text-meta-ink-deep hover:border-meta-ink-deep cursor-pointer"
+          >
+            {VI.common.refresh}
+          </button>
+        </div>
       </div>
+
+      {/* Live Scan Status & Progress Strip */}
+      {progress && progress.totalGroups > 0 && (
+        <section
+          aria-label="Tiến độ quét hiện tại"
+          className="rounded-[20px] border border-meta-hairline-soft bg-meta-canvas px-5 py-3.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-[100px] bg-meta-surface-soft px-3 py-0.5 text-[12px] font-bold text-meta-ink-deep">
+                Đang nạp trên hệ thống: {progress.scopeName}
+              </span>
+              <span className="font-bold text-meta-primary">
+                Lượt {progress.currentRound} · {progress.scannedInCurrentRound}/{progress.totalGroups} nhóm ({progress.progressPct}%)
+              </span>
+              {progress.currentGroupName && (
+                <span className="text-meta-steel">
+                  · Đang quét: <strong className="text-meta-ink">{progress.currentGroupName}</strong>
+                </span>
+              )}
+            </div>
+            <span className="text-[12px] text-meta-steel">
+              Phạm vi quét bài: {progress.maxPostAgeDays} ngày · Tốc độ: ~{progress.avgSecondsPerGroup}s/nhóm
+            </span>
+          </div>
+
+          <div
+            role="progressbar"
+            aria-valuenow={progress.progressPct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="mt-2 h-1.5 w-full overflow-hidden rounded-[100px] bg-meta-surface-soft"
+          >
+            <div
+              className="h-full rounded-[100px] bg-meta-primary transition-[width] duration-300"
+              style={{ width: `${progress.progressPct}%` }}
+            />
+          </div>
+
+          {progress.isInitialLoading && (
+            <p className="mt-2 text-[12px] font-bold text-meta-attention">
+              {VI.tv.newListLoading(formatEtaVi(progress.etaSeconds))}
+            </p>
+          )}
+        </section>
+      )}
 
       {/* DESIGN.md filter card + search-pill */}
       <section
@@ -122,18 +258,21 @@ export function ExplorePage() {
         </div>
 
         <div>
-          <label htmlFor="filter-window" className="block text-[12px] font-bold text-meta-steel">
-            {VI.explore.windowLabel}
+          <label htmlFor="filter-list" className="block text-[12px] font-bold text-meta-steel">
+            {VI.explore.listLabel}
           </label>
           <select
-            id="filter-window"
-            value={windowKey}
-            onChange={(e) => setWindowKey(e.target.value as FeedWindow)}
+            id="filter-list"
+            value={listId}
+            onChange={(e) => handleListChange(e.target.value)}
             className="mt-1.5 h-11 w-full rounded-[8px] border border-meta-hairline bg-meta-canvas px-3 text-[14px] text-meta-ink"
           >
-            <option value="24h">{VI.explore.windows['24h']}</option>
-            <option value="3d">{VI.explore.windows['3d']}</option>
-            <option value="7d">{VI.explore.windows['7d']}</option>
+            <option value="">{VI.explore.allLists}</option>
+            {groupLists.map((list) => (
+              <option key={list.id} value={list.id}>
+                {list.name} ({list.memberCount})
+              </option>
+            ))}
           </select>
         </div>
 
@@ -148,7 +287,7 @@ export function ExplorePage() {
             className="mt-1.5 h-11 w-full rounded-[8px] border border-meta-hairline bg-meta-canvas px-3 text-[14px] text-meta-ink"
           >
             <option value="">{VI.explore.allGroups}</option>
-            {groups.map((g) => (
+            {visibleGroups.map((g) => (
               <option key={g.id} value={g.id}>
                 {g.name}
               </option>
@@ -157,21 +296,20 @@ export function ExplorePage() {
         </div>
 
         <div>
-          <label htmlFor="filter-tag" className="block text-[12px] font-bold text-meta-steel">
-            {VI.explore.tagLabel}
+          <label htmlFor="filter-window" className="block text-[12px] font-bold text-meta-steel">
+            {VI.explore.windowLabel}
           </label>
           <select
-            id="filter-tag"
-            value={tag}
-            onChange={(e) => setTag(e.target.value)}
+            id="filter-window"
+            value={windowKey}
+            onChange={(e) => setWindowKey(e.target.value as FeedWindow)}
             className="mt-1.5 h-11 w-full rounded-[8px] border border-meta-hairline bg-meta-canvas px-3 text-[14px] text-meta-ink"
           >
-            <option value="">{VI.explore.allTags}</option>
-            {allTags.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
+            <option value="24h">{VI.explore.windows['24h']}</option>
+            <option value="3d">{VI.explore.windows['3d']}</option>
+            <option value="7d">{VI.explore.windows['7d']}</option>
+            <option value="14d">{VI.explore.windows['14d']}</option>
+            <option value="30d">{VI.explore.windows['30d']}</option>
           </select>
         </div>
 
@@ -210,19 +348,42 @@ export function ExplorePage() {
             </select>
           </div>
 
-          <label
-            htmlFor="filter-hidden"
-            className="inline-flex items-center gap-2 text-[13px] font-medium text-meta-charcoal cursor-pointer"
-          >
-            <input
-              id="filter-hidden"
-              type="checkbox"
-              checked={includeHidden}
-              onChange={(e) => setIncludeHidden(e.target.checked)}
-              className="h-4 w-4 accent-meta-fb-blue"
-            />
-            {VI.explore.showHidden}
-          </label>
+          {allTags.length > 0 && (
+            <div className="flex items-center gap-2">
+              <label htmlFor="filter-tag" className="text-[12px] font-bold text-meta-steel">
+                {VI.explore.tagLabel}:
+              </label>
+              <select
+                id="filter-tag"
+                value={tag}
+                onChange={(e) => setTag(e.target.value)}
+                className="h-9 rounded-[8px] border border-meta-hairline bg-meta-canvas px-2.5 text-[13px] text-meta-ink"
+              >
+                <option value="">{VI.explore.allTags}</option>
+                {allTags.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {user && (
+            <label
+              htmlFor="filter-hidden"
+              className="inline-flex items-center gap-2 text-[13px] font-medium text-meta-charcoal cursor-pointer"
+            >
+              <input
+                id="filter-hidden"
+                type="checkbox"
+                checked={includeHidden}
+                onChange={(e) => setIncludeHidden(e.target.checked)}
+                className="h-4 w-4 accent-meta-fb-blue"
+              />
+              {VI.explore.showHidden}
+            </label>
+          )}
         </div>
       </section>
 
@@ -322,6 +483,7 @@ export function ExplorePage() {
 
       <PostDetailDialog
         post={selectedPost}
+        canManage={Boolean(user)}
         onClose={() => setSelectedPost(null)}
         onTogglePin={handleTogglePin}
         onToggleHide={handleToggleHide}

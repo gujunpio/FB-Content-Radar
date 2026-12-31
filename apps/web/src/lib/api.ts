@@ -1,10 +1,12 @@
 import type {
+  ActiveScope,
   AiGenerationOutput,
   AiSettings,
   FeedWindow,
   GroupTier,
   ScoringConfig,
   TokenKind,
+  TvTopLimit,
 } from '@group-trend-radar/shared';
 import type { CollectorStatusInfo } from './format.js';
 
@@ -34,6 +36,54 @@ export interface GroupItem {
   medianEngagement: number;
 }
 
+export interface GroupListItem {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: string;
+  updatedAt: string;
+  groupIds: string[];
+  memberCount: number;
+  scannedCount: number;
+  groups: Array<{
+    id: string;
+    name: string;
+    fbUrl: string;
+    lastScannedAt: string | null;
+  }>;
+}
+
+export interface ScopedGroupSummary {
+  id: string;
+  fbUrl: string;
+  name: string;
+  lastScannedAt: string | null;
+  scanCount: number;
+  isScanning: boolean;
+  scanned: boolean;
+}
+
+export interface ScopeProgressInfo {
+  mode: 'all' | 'list' | 'group';
+  listId: string | null;
+  groupId: string | null;
+  scopeName: string;
+  activatedAt: string | null;
+  totalGroups: number;
+  scannedGroups: number;
+  scannedInCurrentRound: number;
+  currentRound: number;
+  progressPct: number;
+  isInitialLoading: boolean;
+  etaSeconds: number;
+  avgSecondsPerGroup: number;
+  maxPostAgeDays: number;
+  currentGroupId: string | null;
+  currentGroupName: string | null;
+  collectorStatus: string;
+  groups: ScopedGroupSummary[];
+}
+
 export interface RankedPostItem {
   id: string;
   fbPostId: string;
@@ -60,8 +110,12 @@ export interface RankedPostItem {
 
 export interface TvFeedResponse {
   window: FeedWindow;
+  windowDays?: number;
+  topLimit?: TvTopLimit;
   intervalSeconds: number;
   updatedAt: string;
+  scope?: ActiveScope;
+  progress?: ScopeProgressInfo;
   collector: CollectorStatusInfo | null;
   posts: RankedPostItem[];
 }
@@ -74,7 +128,7 @@ export interface ApiTokenItem {
 
 export interface SettingsPayload {
   scoring?: ScoringConfig;
-  tv?: { intervalSeconds: number; window: FeedWindow };
+  tv?: { intervalSeconds: number; window: FeedWindow; topLimit?: TvTopLimit };
   ai?: AiSettings;
   openrouterKeyConfigured?: boolean;
 }
@@ -154,6 +208,7 @@ export const api = {
 
   getPosts: (params: {
     window: FeedWindow;
+    listId?: string;
     tag?: string;
     group?: string;
     type?: string;
@@ -163,15 +218,22 @@ export const api = {
   }) => {
     const qs = new URLSearchParams();
     qs.set('window', params.window);
+    if (params.listId) qs.set('listId', params.listId);
     if (params.tag) qs.set('tag', params.tag);
     if (params.group) qs.set('group', params.group);
     if (params.type) qs.set('type', params.type);
     if (params.q) qs.set('q', params.q);
     if (params.sort) qs.set('sort', params.sort);
     if (params.includeHidden) qs.set('includeHidden', 'true');
-    return apiFetch<{ window: FeedWindow; sort: string; posts: RankedPostItem[] }>(
-      `/api/posts?${qs.toString()}`,
-    );
+    return apiFetch<{
+      window: FeedWindow;
+      windowDays: number;
+      sort: string;
+      updatedAt: string;
+      scope?: ActiveScope;
+      progress?: ScopeProgressInfo;
+      posts: RankedPostItem[];
+    }>(`/api/posts?${qs.toString()}`);
   },
 
   patchPost: (id: string, body: { pinned?: boolean; hidden?: boolean }) =>
@@ -181,6 +243,58 @@ export const api = {
     }),
 
   getGroups: () => apiFetch<{ groups: GroupItem[] }>('/api/groups'),
+
+  getGroupLists: () =>
+    apiFetch<{
+      lists: GroupListItem[];
+      activeScope: ActiveScope;
+      progress: ScopeProgressInfo;
+    }>('/api/group-lists'),
+
+  createGroupList: (body: {
+    name: string;
+    description?: string;
+    groupIds?: string[];
+    text?: string;
+    tier?: GroupTier;
+  }) =>
+    apiFetch<{ ok: boolean; list: { id: string; name: string; memberCount: number } }>(
+      '/api/group-lists',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+
+  updateGroupList: (
+    id: string,
+    body: {
+      name?: string;
+      description?: string;
+      groupIds?: string[];
+      addGroupIds?: string[];
+      text?: string;
+      tier?: GroupTier;
+    },
+  ) =>
+    apiFetch<{ ok: boolean; id: string }>(`/api/group-lists/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  deleteGroupList: (id: string) =>
+    apiFetch<{ ok: boolean; id: string }>(`/api/group-lists/${id}`, {
+      method: 'DELETE',
+    }),
+
+  activateScope: (body: { mode: 'all' | 'list' | 'group'; listId?: string | null; groupId?: string | null }) =>
+    apiFetch<{ ok: boolean; activeScope: ActiveScope; progress: ScopeProgressInfo }>(
+      '/api/group-lists/activate',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
 
   createGroup: (body: { fbUrl: string; name: string; tags: string[]; tier: GroupTier }) =>
     apiFetch<{ group: GroupItem }>('/api/groups', {
@@ -221,7 +335,7 @@ export const api = {
 
   putSettings: (body: {
     scoring?: ScoringConfig;
-    tv?: { intervalSeconds: number; window: FeedWindow };
+    tv?: { intervalSeconds: number; window: FeedWindow; topLimit?: TvTopLimit };
     ai?: AiSettings;
     openrouterApiKey?: string;
   }) =>
@@ -262,9 +376,17 @@ export const api = {
   revokeToken: (id: string) =>
     apiFetch<{ ok: boolean }>(`/api/tokens/${id}`, { method: 'DELETE' }),
 
-  getTvFeed: (tvToken: string, signal?: AbortSignal) =>
-    apiFetch<TvFeedResponse>(`/api/tv/feed?token=${encodeURIComponent(tvToken)}`, {
+  getTvFeed: (
+    tvToken: string,
+    options?: { limit?: TvTopLimit; window?: FeedWindow; signal?: AbortSignal },
+  ) => {
+    const qs = new URLSearchParams();
+    qs.set('token', tvToken);
+    if (options?.limit) qs.set('limit', String(options.limit));
+    if (options?.window) qs.set('window', options.window);
+    return apiFetch<TvFeedResponse>(`/api/tv/feed?${qs.toString()}`, {
       credentials: 'omit',
-      signal,
-    }),
+      signal: options?.signal,
+    });
+  },
 };

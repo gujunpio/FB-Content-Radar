@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { Layout } from './components/Layout.js';
 import { api, type AuthUser } from './lib/api.js';
 import type { CollectorStatusInfo } from './lib/format.js';
@@ -9,7 +9,8 @@ import { LoginPage } from './pages/LoginPage.js';
 import { SettingsPage } from './pages/SettingsPage.js';
 import { TvWallPage } from './pages/TvWallPage.js';
 
-function AuthenticatedShell() {
+function AppShell() {
+  const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [hasUsers, setHasUsers] = useState(true);
@@ -36,6 +37,7 @@ function AuthenticatedShell() {
     await api.logout();
     setUser(null);
     setCollector(null);
+    navigate('/');
   };
 
   if (loading) {
@@ -46,28 +48,62 @@ function AuthenticatedShell() {
     );
   }
 
-  if (!user) {
+  // First-time bootstrap when zero admin accounts exist yet
+  if (!hasUsers) {
     return (
       <LoginPage
-        hasUsers={hasUsers}
+        hasUsers={false}
         onAuthenticated={(u) => {
           setUser(u);
           setHasUsers(true);
           void loadMe();
+          navigate('/');
         }}
       />
     );
   }
 
   return (
-    <Layout user={user} collector={collector} onLogout={() => void handleLogout()}>
-      <Routes>
-        <Route path="/" element={<ExplorePage />} />
-        <Route path="/groups" element={<GroupsPage />} />
-        <Route path="/settings" element={<SettingsPage user={user} />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </Layout>
+    <Routes>
+      <Route
+        path="/login"
+        element={
+          user ? (
+            <Navigate to="/" replace />
+          ) : (
+            <LoginPage
+              hasUsers={hasUsers}
+              onAuthenticated={(u) => {
+                setUser(u);
+                setHasUsers(true);
+                void loadMe();
+                navigate('/');
+              }}
+            />
+          )
+        }
+      />
+      <Route
+        path="/*"
+        element={
+          <Layout user={user} collector={collector} onLogout={() => void handleLogout()}>
+            <Routes>
+              {/* Explore is publicly accessible for external visitors */}
+              <Route path="/" element={<ExplorePage user={user} />} />
+              <Route
+                path="/groups"
+                element={user ? <GroupsPage /> : <Navigate to="/login" replace />}
+              />
+              <Route
+                path="/settings"
+                element={user ? <SettingsPage user={user} /> : <Navigate to="/login" replace />}
+              />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Layout>
+        }
+      />
+    </Routes>
   );
 }
 
@@ -77,7 +113,7 @@ export function App() {
       <Routes>
         {/* TV wall uses TV token, never requires user login cookie */}
         <Route path="/tv" element={<TvWallPage />} />
-        <Route path="/*" element={<AuthenticatedShell />} />
+        <Route path="/*" element={<AppShell />} />
       </Routes>
     </BrowserRouter>
   );

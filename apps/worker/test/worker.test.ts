@@ -61,9 +61,24 @@ describe('Phase 1 Backend: Schema, Tokens, Group Import, Idempotent Ingest, R2, 
   it('manages API tokens, CSV group import, queue priority, and collector heartbeat', async () => {
     const app = createApp();
 
-    // Unauthenticated requests are rejected
-    const unauth = await req(app, '/api/groups');
-    expect(unauth.status).toBe(401);
+    // Public read endpoints work without auth, while mutations & admin settings require auth
+    const publicGroups = await req(app, '/api/groups');
+    expect(publicGroups.status).toBe(200);
+
+    const unauthSettings = await req(app, '/api/settings');
+    expect(unauthSettings.status).toBe(401);
+
+    const unauthCreateGroup = await req(app, '/api/groups', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fbUrl: 'https://www.facebook.com/groups/1104252506349687',
+        name: 'Test',
+        tags: [],
+        tier: 'B',
+      }),
+    });
+    expect(unauthCreateGroup.status).toBe(401);
 
     // Issue ingest and TV tokens
     const ingestTokenRes = await req(app, '/api/tokens', {
@@ -610,8 +625,15 @@ describe('Phase 1 Backend: Schema, Tokens, Group Import, Idempotent Ingest, R2, 
     });
     expect(logoutRes.status).toBe(200);
 
-    const afterLogout = await req(app, '/api/posts', {
-      headers: { Cookie: memberCookie },
+    const afterLogout = await req(app, '/api/groups', {
+      method: 'POST',
+      headers: { Cookie: memberCookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fbUrl: 'https://www.facebook.com/groups/99999999',
+        name: 'Unauthorized',
+        tags: [],
+        tier: 'B',
+      }),
     });
     expect(afterLogout.status).toBe(401);
 
@@ -965,5 +987,185 @@ describe('Phase 1 Backend: Schema, Tokens, Group Import, Idempotent Ingest, R2, 
       body: JSON.stringify({}),
     });
     expect(limitRes.status).toBe(429);
+  });
+
+  it('supports saved group lists, active scope switching without losing historical data, scoped collector queue, TV Top 20/30/50 & 14d/30d windows, and public Explore', async () => {
+    const app = createApp();
+
+    const ingTokRes = await req(app, '/api/tokens', {
+      method: 'POST',
+      headers: { ...ADMIN_HEADER, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'ingest' }),
+    });
+    const { token: ingestToken } = (await ingTokRes.json()) as { token: string };
+
+    const tvTokRes = await req(app, '/api/tokens', {
+      method: 'POST',
+      headers: { ...ADMIN_HEADER, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'tv' }),
+    });
+    const { token: tvToken } = (await tvTokRes.json()) as { token: string };
+
+    // Create 2 distinct groups: Hải Dương (tuyển dụng) and Hải Phòng (dân sinh)
+    const hdRes = await req(app, '/api/groups', {
+      method: 'POST',
+      headers: { ...ADMIN_HEADER, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fbUrl: 'https://www.facebook.com/groups/700001',
+        name: 'Tuyển dụng Hải Dương',
+        tags: ['hai-duong'],
+        tier: 'A',
+      }),
+    });
+    const { group: gHd } = (await hdRes.json()) as { group: { id: string } };
+
+    const hpRes = await req(app, '/api/groups', {
+      method: 'POST',
+      headers: { ...ADMIN_HEADER, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fbUrl: 'https://www.facebook.com/groups/700002',
+        name: 'Dân sinh Hải Phòng',
+        tags: ['hai-phong'],
+        tier: 'A',
+      }),
+    });
+    const { group: gHp } = (await hpRes.json()) as { group: { id: string } };
+
+    const tenDaysAgo = new Date(Date.now() - 10 * 86_400_000).toISOString();
+    const oneHourAgo = new Date(Date.now() - 3_600_000).toISOString();
+
+    // Ingest 4 posts in Hải Dương (including 1 older 10d post) and 2 posts in Hải Phòng
+    await req(app, '/api/ingest', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ingestToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        scanId: crypto.randomUUID(),
+        groupId: gHd.id,
+        parseHealth: 1,
+        posts: [1, 2, 3, 4].map((i) => ({
+          fbPostId: `hd_post_${i}`,
+          url: `https://www.facebook.com/groups/700001/posts/70${i}/`,
+          authorName: `Author HD ${i}`,
+          text: `Tuyển dụng Hải Dương bài ${i}`,
+          type: 'text',
+          imageUrls: [],
+          postedAt: i === 4 ? tenDaysAgo : oneHourAgo,
+          reactions: 40 * i,
+          comments: 5 * i,
+          shares: i,
+        })),
+      }),
+    });
+
+    await req(app, '/api/ingest', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ingestToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        scanId: crypto.randomUUID(),
+        groupId: gHp.id,
+        parseHealth: 1,
+        posts: [1, 2].map((i) => ({
+          fbPostId: `hp_post_${i}`,
+          url: `https://www.facebook.com/groups/700002/posts/80${i}/`,
+          authorName: `Author HP ${i}`,
+          text: `Dân sinh Hải Phòng bài ${i}`,
+          type: 'text',
+          imageUrls: [],
+          postedAt: oneHourAgo,
+          reactions: 500 * i,
+          comments: 50 * i,
+          shares: 10 * i,
+        })),
+      }),
+    });
+
+    // Create a saved list for Hải Dương only
+    const createListRes = await req(app, '/api/group-lists', {
+      method: 'POST',
+      headers: { ...ADMIN_HEADER, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Nhóm Hải Dương',
+        description: 'Chỉ theo dõi khu vực Hải Dương',
+        groupIds: [gHd.id],
+      }),
+    });
+    expect(createListRes.status).toBe(201);
+    const { list: hdList } = (await createListRes.json()) as {
+      list: { id: string; name: string; memberCount: number };
+    };
+    expect(hdList.memberCount).toBe(1);
+
+    // Activate Hải Dương list ("Nạp danh sách")
+    const activateRes = await req(app, '/api/group-lists/activate', {
+      method: 'POST',
+      headers: { ...ADMIN_HEADER, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'list', listId: hdList.id }),
+    });
+    expect(activateRes.status).toBe(200);
+    const activateBody = (await activateRes.json()) as {
+      progress: { scopeName: string; totalGroups: number; scannedGroups: number };
+    };
+    expect(activateBody.progress.scopeName).toBe('Nhóm Hải Dương');
+    expect(activateBody.progress.totalGroups).toBe(1);
+    expect(activateBody.progress.scannedGroups).toBe(1);
+
+    // Collector /next with continuous=1 ONLY returns gHd (never gHp) while Hải Dương list is active
+    const nextRes = await req(app, '/api/collector/next?continuous=1', {
+      headers: { Authorization: `Bearer ${ingestToken}` },
+    });
+    expect(nextRes.status).toBe(200);
+    const nextBody = (await nextRes.json()) as {
+      group: { id: string } | null;
+      scopeProgress: { scopeName: string; totalGroups: number };
+    };
+    expect(nextBody.group?.id).toBe(gHd.id);
+    expect(nextBody.scopeProgress.scopeName).toBe('Nhóm Hải Dương');
+
+    // TV feed with limit=30 & window=14d only returns Hải Dương posts (including the 10-day-old post)
+    const tv14dRes = await req(app, `/api/tv/feed?token=${tvToken}&limit=30&window=14d`);
+    expect(tv14dRes.status).toBe(200);
+    const tv14d = (await tv14dRes.json()) as {
+      window: string;
+      windowDays: number;
+      topLimit: number;
+      progress: { scopeName: string; groups: Array<{ id: string; name: string }> };
+      posts: Array<{ groupId: string; fbPostId: string }>;
+    };
+    expect(tv14d.window).toBe('14d');
+    expect(tv14d.windowDays).toBe(14);
+    expect(tv14d.topLimit).toBe(30);
+    expect(tv14d.progress.scopeName).toBe('Nhóm Hải Dương');
+    expect(tv14d.posts.every((p) => p.groupId === gHd.id)).toBe(true);
+
+    // Single-group mode disables the 3/group cap so all 4 posts in gHd appear in 14d TV feed
+    await req(app, '/api/group-lists/activate', {
+      method: 'POST',
+      headers: { ...ADMIN_HEADER, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'group', groupId: gHd.id }),
+    });
+    const tvSingleRes = await req(app, `/api/tv/feed?token=${tvToken}&limit=50&window=14d`);
+    const tvSingle = (await tvSingleRes.json()) as { posts: Array<{ fbPostId: string }> };
+    expect(tvSingle.posts).toHaveLength(4);
+
+    // Public visitor (no auth header / cookie) can filter Explore by listId and 14d window
+    const publicExploreRes = await req(app, `/api/posts?listId=${hdList.id}&window=14d`);
+    expect(publicExploreRes.status).toBe(200);
+    const publicExplore = (await publicExploreRes.json()) as {
+      posts: Array<{ groupId: string }>;
+    };
+    expect(publicExplore.posts).toHaveLength(4);
+    expect(publicExplore.posts.every((p) => p.groupId === gHd.id)).toBe(true);
+
+    // Deleting the saved list resets active_scope to 'all' and preserves all posts in Hải Phòng & Hải Dương
+    const delListRes = await req(app, `/api/group-lists/${hdList.id}`, {
+      method: 'DELETE',
+      headers: ADMIN_HEADER,
+    });
+    expect(delListRes.status).toBe(200);
+
+    const allAfterDelRes = await req(app, '/api/posts?window=14d');
+    const allAfterDel = (await allAfterDelRes.json()) as { posts: Array<{ fbPostId: string }> };
+    expect(allAfterDel.posts.some((p) => p.fbPostId === 'hp_post_1')).toBe(true);
+    expect(allAfterDel.posts.some((p) => p.fbPostId === 'hd_post_1')).toBe(true);
   });
 });

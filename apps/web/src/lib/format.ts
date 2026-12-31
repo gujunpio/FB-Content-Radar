@@ -74,6 +74,23 @@ export function formatRelativeAgeVi(iso: string | null | undefined, now: Date = 
 }
 
 /**
+ * Format estimated remaining seconds into concise Vietnamese ETA text.
+ */
+export function formatEtaVi(seconds: number): string {
+  const safe = Math.max(0, Math.round(seconds));
+  if (safe < 60) {
+    return `~${Math.max(10, safe)} giây`;
+  }
+  const mins = Math.ceil(safe / 60);
+  if (mins < 60) {
+    return `~${mins} phút`;
+  }
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `~${hours} giờ ${remMins} phút` : `~${hours} giờ`;
+}
+
+/**
  * Format nullable engagement metric cleanly (never invents 0 for null).
  */
 export function formatMetric(value: number | null): string {

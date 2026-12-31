@@ -1,12 +1,16 @@
 import {
+  FEED_WINDOW_DAYS,
   FEED_WINDOW_HOURS,
   FeedWindowSchema,
   PatchPostSchema,
   PostTypeSchema,
+  TvTopLimitSchema,
   type FeedWindow,
+  type TvTopLimit,
 } from '@group-trend-radar/shared';
 import { Hono } from 'hono';
-import { requireApiToken, requireUser, type AppEnv } from '../lib/auth.js';
+import { getSessionUser, requireApiToken, requireUser, type AppEnv } from '../lib/auth.js';
+import { resolveScopeAndProgress } from '../lib/scope.js';
 import { getSettingJson } from '../lib/settings.js';
 
 interface RankedPostRow {
@@ -61,18 +65,22 @@ export interface SerializedRankedPost {
   images: string[];
 }
 
-const MAX_POSTS_PER_GROUP_TOP_20 = 3;
+const DEFAULT_MAX_POSTS_PER_GROUP_TOP_20 = 3;
 
 /**
  * Collapse reposts sharing the same normalized text_hash (showing distinct group count)
- * and enforce at most 3 posts per group in the Top 20 (Section 9).
+ * and enforce per-group diversity cap in Top 20 when viewing multi-group feeds.
  */
 function collapseAndCapRankedPosts(
   rows: readonly RankedPostRow[],
   imagesByPost: Map<string, string[]>,
-  options: { hideAuthorName: boolean; applyTop20GroupCap: boolean; limit: number },
+  options: {
+    hideAuthorName: boolean;
+    applyTop20GroupCap: boolean;
+    maxPerGroupInTop20?: number;
+    limit: number;
+  },
 ): SerializedRankedPost[] {
-  // Count distinct groups per text_hash across candidate window
   const groupsByTextHash = new Map<string, Set<string>>();
   for (const row of rows) {
     if (!row.text_hash) {
@@ -85,6 +93,7 @@ function collapseAndCapRankedPosts(
 
   const seenTextHashes = new Set<string>();
   const countPerGroupInTop20 = new Map<string, number>();
+  const maxPerGroup = options.maxPerGroupInTop20 ?? DEFAULT_MAX_POSTS_PER_GROUP_TOP_20;
   const out: SerializedRankedPost[] = [];
 
   for (const row of rows) {
@@ -101,7 +110,7 @@ function collapseAndCapRankedPosts(
 
     if (options.applyTop20GroupCap && out.length < 20) {
       const currentGroupCount = countPerGroupInTop20.get(row.group_id) ?? 0;
-      if (currentGroupCount >= MAX_POSTS_PER_GROUP_TOP_20) {
+      if (currentGroupCount >= maxPerGroup) {
         continue;
       }
       countPerGroupInTop20.set(row.group_id, currentGroupCount + 1);
@@ -210,37 +219,76 @@ export function createPostAndFeedRoutes(): Hono<AppEnv> {
 
   /**
    * GET /api/tv/feed (TV token required)
-   * Returns Top 10/20 ranked posts with author names hidden (Section 10).
+   * Respects active_scope (all / saved group list / single group), supports Top 10/20/30/50
+   * and 24h/3d/7d/14d/30d windows, hides author names, and returns live scan progress & group list.
    */
   app.get('/tv/feed', requireApiToken('tv'), async (c) => {
-    const tvSettings = await getSettingJson<{ window?: string; intervalSeconds?: number }>(
-      c.env.DB,
-      'tv',
-    );
-    const requestedWindow = c.req.query('window') ?? tvSettings?.window ?? '3d';
+    const tvSettings = await getSettingJson<{
+      window?: string;
+      intervalSeconds?: number;
+      topLimit?: number;
+    }>(c.env.DB, 'tv');
+
+    const requestedWindow = c.req.query('window') ?? tvSettings?.window ?? '7d';
     const windowParsed = FeedWindowSchema.safeParse(requestedWindow);
-    const windowKey: FeedWindow = windowParsed.success ? windowParsed.data : '3d';
+    const windowKey: FeedWindow = windowParsed.success ? windowParsed.data : '7d';
+
+    const requestedLimitRaw = Number.parseInt(
+      c.req.query('limit') ?? String(tvSettings?.topLimit ?? 20),
+      10,
+    );
+    const limitParsed = TvTopLimitSchema.safeParse(requestedLimitRaw);
+    const topLimit: TvTopLimit = limitParsed.success ? limitParsed.data : 20;
+
+    const queryListId = c.req.query('listId')?.trim() || null;
+    const queryGroupId = c.req.query('groupId')?.trim() || null;
+    const override = queryGroupId
+      ? { mode: 'group' as const, groupId: queryGroupId }
+      : queryListId
+        ? { mode: 'list' as const, listId: queryListId }
+        : undefined;
+
+    const { scope, progress } = await resolveScopeAndProgress(c.env.DB, override);
 
     const cutoffIso = new Date(
       Date.now() - FEED_WINDOW_HOURS[windowKey] * 3_600_000,
     ).toISOString();
 
+    let scopeJoin = '';
+    let scopeWhere = '';
+    const bindings: unknown[] = [cutoffIso];
+
+    if (scope.mode === 'list' && scope.listId) {
+      scopeJoin = 'INNER JOIN group_list_members m ON m.group_id = p.group_id';
+      scopeWhere = 'AND m.list_id = ?';
+      bindings.push(scope.listId);
+    } else if (scope.mode === 'group' && scope.groupId) {
+      scopeWhere = 'AND p.group_id = ?';
+      bindings.push(scope.groupId);
+    }
+
     const { results } = await c.env.DB.prepare(
       `SELECT p.*, g.name AS group_name, g.tags AS group_tags
        FROM posts p
        INNER JOIN groups g ON g.id = p.group_id
+       ${scopeJoin}
        WHERE p.hidden = 0
          AND COALESCE(p.posted_at, p.first_seen_at) >= ?
+         ${scopeWhere}
        ORDER BY p.pinned DESC, p.hot_score DESC, p.first_seen_at DESC
-       LIMIT 120`,
+       LIMIT 250`,
     )
-      .bind(cutoffIso)
+      .bind(...bindings)
       .all<RankedPostRow>();
 
+    // Only enforce 3-posts-per-group diversity cap when multiple groups are present
+    const distinctGroupCount = new Set(results.map((r) => r.group_id)).size;
+    const applyGroupCap = scope.mode !== 'group' && distinctGroupCount > 1;
     const collapsed = collapseAndCapRankedPosts(results, new Map(), {
       hideAuthorName: true,
-      applyTop20GroupCap: true,
-      limit: 20,
+      applyTop20GroupCap: applyGroupCap,
+      maxPerGroupInTop20: DEFAULT_MAX_POSTS_PER_GROUP_TOP_20,
+      limit: topLimit,
     });
 
     const imagesByPost = await loadImagesByPostIds(
@@ -260,8 +308,12 @@ export function createPostAndFeedRoutes(): Hono<AppEnv> {
 
     return c.json({
       window: windowKey,
+      windowDays: FEED_WINDOW_DAYS[windowKey],
+      topLimit,
       intervalSeconds: tvSettings?.intervalSeconds ?? 20,
       updatedAt: new Date().toISOString(),
+      scope,
+      progress,
       collector: collector
         ? {
             lastHeartbeatAt: collector.last_heartbeat_at,
@@ -275,27 +327,42 @@ export function createPostAndFeedRoutes(): Hono<AppEnv> {
   });
 
   /**
-   * GET /api/posts?window&tag&group&type&q&sort&cursor (admin in Phase 1; session auth added in Phase 2)
+   * GET /api/posts?window&listId&tag&group&type&q&sort&includeHidden
+   * Publicly accessible for external Explore visitors (unauthenticated visitors always see hidden=0).
    */
-  app.get('/posts', requireUser(), async (c) => {
-    const windowParsed = FeedWindowSchema.safeParse(c.req.query('window') ?? '3d');
-    const windowKey: FeedWindow = windowParsed.success ? windowParsed.data : '3d';
+  app.get('/posts', async (c) => {
+    const sessionUser = await getSessionUser(c);
+    const hasBootstrap = Boolean(
+      c.env.ADMIN_BOOTSTRAP_TOKEN &&
+        c.req.header('Authorization') === `Bearer ${c.env.ADMIN_BOOTSTRAP_TOKEN}`,
+    );
+    const isAuthenticated = Boolean(sessionUser || hasBootstrap);
+
+    const windowParsed = FeedWindowSchema.safeParse(c.req.query('window') ?? '7d');
+    const windowKey: FeedWindow = windowParsed.success ? windowParsed.data : '7d';
+    const listId = c.req.query('listId')?.trim();
     const tag = c.req.query('tag')?.trim();
     const groupId = c.req.query('group')?.trim();
     const typeRaw = c.req.query('type')?.trim();
     const q = c.req.query('q')?.trim();
     const sort = c.req.query('sort')?.trim() ?? 'hot';
-    const includeHidden = c.req.query('includeHidden') === 'true';
+    const includeHidden = isAuthenticated && c.req.query('includeHidden') === 'true';
 
     const cutoffIso = new Date(
       Date.now() - FEED_WINDOW_HOURS[windowKey] * 3_600_000,
     ).toISOString();
 
+    let extraJoin = '';
     const conditions: string[] = ['COALESCE(p.posted_at, p.first_seen_at) >= ?'];
     const bindings: unknown[] = [cutoffIso];
 
     if (!includeHidden) {
       conditions.push('p.hidden = 0');
+    }
+    if (listId && !groupId) {
+      extraJoin = 'INNER JOIN group_list_members m ON m.group_id = p.group_id';
+      conditions.push('m.list_id = ?');
+      bindings.push(listId);
     }
     if (groupId) {
       conditions.push('p.group_id = ?');
@@ -329,17 +396,19 @@ export function createPostAndFeedRoutes(): Hono<AppEnv> {
       `SELECT p.*, g.name AS group_name, g.tags AS group_tags
        FROM posts p
        INNER JOIN groups g ON g.id = p.group_id
+       ${extraJoin}
        WHERE ${conditions.join(' AND ')}
        ORDER BY ${orderBy}
-       LIMIT 150`,
+       LIMIT 200`,
     )
       .bind(...bindings)
       .all<RankedPostRow>();
 
+    const distinctGroupCount = new Set(results.map((r) => r.group_id)).size;
     const collapsed = collapseAndCapRankedPosts(results, new Map(), {
       hideAuthorName: false,
-      applyTop20GroupCap: sort === 'hot' && !groupId,
-      limit: 50,
+      applyTop20GroupCap: sort === 'hot' && !groupId && distinctGroupCount > 1,
+      limit: 60,
     });
 
     const imagesByPost = await loadImagesByPostIds(
@@ -348,19 +417,34 @@ export function createPostAndFeedRoutes(): Hono<AppEnv> {
     );
     const posts = collapsed.map((p) => ({ ...p, images: imagesByPost.get(p.id) ?? [] }));
 
-    return c.json({ window: windowKey, sort, posts });
+    const scopeOverride = groupId
+      ? { mode: 'group' as const, groupId }
+      : listId
+        ? { mode: 'list' as const, listId }
+        : undefined;
+    const { scope, progress } = await resolveScopeAndProgress(c.env.DB, scopeOverride);
+
+    return c.json({
+      window: windowKey,
+      windowDays: FEED_WINDOW_DAYS[windowKey],
+      sort,
+      updatedAt: new Date().toISOString(),
+      scope,
+      progress,
+      posts,
+    });
   });
 
   /**
-   * GET /api/posts/:id
+   * GET /api/posts/:id (public read for Explore drawer)
    */
-  app.get('/posts/:id', requireUser(), async (c) => {
+  app.get('/posts/:id', async (c) => {
     const id = c.req.param('id');
     const row = await c.env.DB.prepare(
       `SELECT p.*, g.name AS group_name, g.tags AS group_tags
        FROM posts p
        INNER JOIN groups g ON g.id = p.group_id
-       WHERE p.id = ?`,
+       WHERE p.id = ? AND p.hidden = 0`,
     )
       .bind(id)
       .first<RankedPostRow>();
@@ -393,7 +477,7 @@ export function createPostAndFeedRoutes(): Hono<AppEnv> {
   });
 
   /**
-   * PATCH /api/posts/:id { pinned?, hidden? }
+   * PATCH /api/posts/:id { pinned?, hidden? } (authenticated)
    */
   app.patch('/posts/:id', requireUser(), async (c) => {
     const id = c.req.param('id');

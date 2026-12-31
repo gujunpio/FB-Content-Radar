@@ -4,6 +4,7 @@ import {
   type FeedWindow,
   type ScoringConfig,
   type TokenKind,
+  type TvTopLimit,
 } from '@group-trend-radar/shared';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
@@ -29,7 +30,8 @@ const FALLBACK_AI_SETTINGS: AiSettings = {
 export function SettingsPage({ user }: SettingsPageProps) {
   const [scoring, setScoring] = useState<ScoringConfig>(DEFAULT_SCORING_CONFIG);
   const [tvInterval, setTvInterval] = useState(20);
-  const [tvWindow, setTvWindow] = useState<FeedWindow>('3d');
+  const [tvWindow, setTvWindow] = useState<FeedWindow>('7d');
+  const [tvTopLimit, setTvTopLimit] = useState<TvTopLimit>(20);
   const [ai, setAi] = useState<AiSettings>(FALLBACK_AI_SETTINGS);
   const [openrouterKeyConfigured, setOpenrouterKeyConfigured] = useState(false);
   const [openrouterApiKey, setOpenrouterApiKey] = useState('');
@@ -56,6 +58,9 @@ export function SettingsPage({ user }: SettingsPageProps) {
       if (settingsRes.settings.tv) {
         setTvInterval(settingsRes.settings.tv.intervalSeconds);
         setTvWindow(settingsRes.settings.tv.window);
+        if (settingsRes.settings.tv.topLimit) {
+          setTvTopLimit(settingsRes.settings.tv.topLimit);
+        }
       }
       if (settingsRes.settings.ai) {
         setAi(settingsRes.settings.ai);
@@ -97,7 +102,9 @@ export function SettingsPage({ user }: SettingsPageProps) {
     setStatusMessage('');
     setError(null);
     try {
-      await api.putSettings({ tv: { intervalSeconds: tvInterval, window: tvWindow } });
+      await api.putSettings({
+        tv: { intervalSeconds: tvInterval, window: tvWindow, topLimit: tvTopLimit },
+      });
       setStatusMessage(VI.settings.saved);
     } catch {
       setError(VI.common.errorGeneric);
@@ -256,6 +263,24 @@ export function SettingsPage({ user }: SettingsPageProps) {
               <option value="24h">{VI.explore.windows['24h']}</option>
               <option value="3d">{VI.explore.windows['3d']}</option>
               <option value="7d">{VI.explore.windows['7d']}</option>
+              <option value="14d">{VI.explore.windows['14d']}</option>
+              <option value="30d">{VI.explore.windows['30d']}</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="tv-top-limit" className="block text-[12px] font-bold text-meta-charcoal">
+              {VI.settings.tvTopLimit}
+            </label>
+            <select
+              id="tv-top-limit"
+              value={tvTopLimit}
+              onChange={(e) => setTvTopLimit(Number(e.target.value) as TvTopLimit)}
+              className="mt-1.5 h-11 w-full rounded-[8px] border border-meta-hairline bg-meta-canvas px-3 text-[14px] text-meta-ink"
+            >
+              <option value={10}>Top 10</option>
+              <option value={20}>Top 20</option>
+              <option value={30}>Top 30</option>
+              <option value={50}>Top 50</option>
             </select>
           </div>
           <button

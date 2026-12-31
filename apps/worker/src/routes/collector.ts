@@ -10,6 +10,7 @@ import {
 import { Hono } from 'hono';
 import { requireApiToken, type AppEnv } from '../lib/auth.js';
 import { copyPostImagesToR2, type ImageFetcher } from '../lib/images.js';
+import { resolveScopeAndProgress } from '../lib/scope.js';
 import { getScoringConfig } from '../lib/settings.js';
 
 interface GroupRow {
@@ -54,68 +55,94 @@ export function createCollectorRoutes(options?: { imageFetcher?: ImageFetcher })
 
   /**
    * GET /api/collector/next
-   * Returns the next due active group for scanning (ordered by next_scan_at ASC NULLS FIRST).
-   * When ?continuous=1 is passed (full-speed continuous mode), if no group is strictly due by Tier,
-   * falls back to the active group scanned longest ago (round-robin continuous loop).
+   * Respects active_scope (all / saved list / single group):
+   * 1. Prioritizes never-scanned groups in scope, then due active groups (next_scan_at <= now).
+   * 2. When ?continuous=1 is passed (default full-speed mode), if all groups in scope are scanned,
+   *    round-robins to the active group in scope scanned longest ago.
    */
   app.get('/collector/next', async (c) => {
     const nowIso = new Date().toISOString();
     const continuous = c.req.query('continuous') === '1' || c.req.query('continuous') === 'true';
 
+    const { scope, progress } = await resolveScopeAndProgress(c.env.DB);
+
+    let scopeJoin = '';
+    let scopeWhere = '';
+    const scopeBindings: unknown[] = [];
+
+    if (scope.mode === 'list' && scope.listId) {
+      scopeJoin = 'INNER JOIN group_list_members m ON m.group_id = g.id';
+      scopeWhere = 'AND m.list_id = ?';
+      scopeBindings.push(scope.listId);
+    } else if (scope.mode === 'group' && scope.groupId) {
+      scopeWhere = 'AND g.id = ?';
+      scopeBindings.push(scope.groupId);
+    }
+
+    type NextGroupRow = {
+      id: string;
+      fb_url: string;
+      name: string;
+      tags: string;
+      tier: GroupTier;
+      last_scanned_at: string | null;
+      next_scan_at: string | null;
+      fail_count: number;
+    };
+
     let nextGroup = await c.env.DB.prepare(
-      `SELECT id, fb_url, name, tags, tier, last_scanned_at, next_scan_at, fail_count
-       FROM groups
-       WHERE active = 1
-         AND status = 'active'
-         AND (next_scan_at IS NULL OR next_scan_at <= ?)
-       ORDER BY (next_scan_at IS NOT NULL) ASC, next_scan_at ASC
+      `SELECT g.id, g.fb_url, g.name, g.tags, g.tier, g.last_scanned_at, g.next_scan_at, g.fail_count
+       FROM groups g
+       ${scopeJoin}
+       WHERE g.active = 1
+         AND g.status = 'active'
+         ${scopeWhere}
+         AND (g.next_scan_at IS NULL OR g.next_scan_at <= ?)
+       ORDER BY (g.last_scanned_at IS NOT NULL) ASC, (g.next_scan_at IS NOT NULL) ASC, g.next_scan_at ASC
        LIMIT 1`,
     )
-      .bind(nowIso)
-      .first<{
-        id: string;
-        fb_url: string;
-        name: string;
-        tags: string;
-        tier: GroupTier;
-        last_scanned_at: string | null;
-        next_scan_at: string | null;
-        fail_count: number;
-      }>();
+      .bind(...scopeBindings, nowIso)
+      .first<NextGroupRow>();
 
     const dueCountRow = await c.env.DB.prepare(
       `SELECT COUNT(*) AS count
-       FROM groups
-       WHERE active = 1
-         AND status = 'active'
-         AND (next_scan_at IS NULL OR next_scan_at <= ?)`,
+       FROM groups g
+       ${scopeJoin}
+       WHERE g.active = 1
+         AND g.status = 'active'
+         ${scopeWhere}
+         AND (g.next_scan_at IS NULL OR g.next_scan_at <= ?)`,
     )
-      .bind(nowIso)
+      .bind(...scopeBindings, nowIso)
       .first<{ count: number }>();
 
     if (!nextGroup && continuous) {
-      // Round-robin fallback: pick the active group scanned longest ago
       nextGroup = await c.env.DB.prepare(
-        `SELECT id, fb_url, name, tags, tier, last_scanned_at, next_scan_at, fail_count
-         FROM groups
-         WHERE active = 1
-           AND status = 'active'
-         ORDER BY (last_scanned_at IS NOT NULL) ASC, last_scanned_at ASC
+        `SELECT g.id, g.fb_url, g.name, g.tags, g.tier, g.last_scanned_at, g.next_scan_at, g.fail_count
+         FROM groups g
+         ${scopeJoin}
+         WHERE g.active = 1
+           AND g.status = 'active'
+           ${scopeWhere}
+         ORDER BY (g.last_scanned_at IS NOT NULL) ASC, g.last_scanned_at ASC
          LIMIT 1`,
-      ).first<{
-        id: string;
-        fb_url: string;
-        name: string;
-        tags: string;
-        tier: GroupTier;
-        last_scanned_at: string | null;
-        next_scan_at: string | null;
-        fail_count: number;
-      }>();
+      )
+        .bind(...scopeBindings)
+        .first<NextGroupRow>();
     }
 
+    const scopeProgress = {
+      scopeName: progress.scopeName,
+      totalGroups: progress.totalGroups,
+      scannedGroups: progress.scannedGroups,
+      scannedInCurrentRound: progress.scannedInCurrentRound,
+      currentRound: progress.currentRound,
+      progressPct: progress.progressPct,
+      etaSeconds: progress.etaSeconds,
+    };
+
     if (!nextGroup) {
-      return c.json({ group: null, dueCount: 0 });
+      return c.json({ group: null, dueCount: 0, scopeProgress });
     }
 
     return c.json({
@@ -130,12 +157,13 @@ export function createCollectorRoutes(options?: { imageFetcher?: ImageFetcher })
         failCount: nextGroup.fail_count,
       },
       dueCount: dueCountRow?.count ?? 1,
+      scopeProgress,
     });
   });
 
   /**
    * POST /api/collector/heartbeat
-   * Persists collector mode, status, and optional stopReason (Section 5.3 & 7).
+   * Persists collector mode, status, stopReason, and live scan progress telemetry.
    */
   app.post('/collector/heartbeat', async (c) => {
     let rawBody: unknown;
@@ -152,17 +180,41 @@ export function createCollectorRoutes(options?: { imageFetcher?: ImageFetcher })
 
     const nowIso = new Date().toISOString();
     const stopReason = parsed.data.stopReason ?? null;
+    const currentGroupId = parsed.data.currentGroupId ?? null;
+    const currentGroupName = parsed.data.currentGroupName ?? null;
+    const groupsScannedToday = parsed.data.groupsScannedToday ?? 0;
+    const avgSecondsPerGroup = parsed.data.avgSecondsPerGroup ?? 30;
+    const maxPostAgeDays = parsed.data.maxPostAgeDays ?? 14;
 
     await c.env.DB.prepare(
-      `INSERT INTO collector_state (id, last_heartbeat_at, mode, status, stop_reason)
-       VALUES ('primary', ?, ?, ?, ?)
+      `INSERT INTO collector_state (
+         id, last_heartbeat_at, mode, status, stop_reason,
+         current_group_id, current_group_name, groups_scanned_today,
+         avg_seconds_per_group, max_post_age_days
+       )
+       VALUES ('primary', ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          last_heartbeat_at = excluded.last_heartbeat_at,
          mode = excluded.mode,
          status = excluded.status,
-         stop_reason = excluded.stop_reason`,
+         stop_reason = excluded.stop_reason,
+         current_group_id = excluded.current_group_id,
+         current_group_name = excluded.current_group_name,
+         groups_scanned_today = excluded.groups_scanned_today,
+         avg_seconds_per_group = excluded.avg_seconds_per_group,
+         max_post_age_days = excluded.max_post_age_days`,
     )
-      .bind(nowIso, parsed.data.mode, parsed.data.status, stopReason)
+      .bind(
+        nowIso,
+        parsed.data.mode,
+        parsed.data.status,
+        stopReason,
+        currentGroupId,
+        currentGroupName,
+        groupsScannedToday,
+        avgSecondsPerGroup,
+        maxPostAgeDays,
+      )
       .run();
 
     console.log(
@@ -171,6 +223,8 @@ export function createCollectorRoutes(options?: { imageFetcher?: ImageFetcher })
         mode: parsed.data.mode,
         status: parsed.data.status,
         stopReason,
+        currentGroupName,
+        avgSecondsPerGroup,
       }),
     );
 

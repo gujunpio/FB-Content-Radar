@@ -54,10 +54,8 @@ function serializeGroup(row: GroupDbRow) {
 export function createGroupRoutes(): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
-  app.use('*', requireUser());
-
   /**
-   * GET /api/groups
+   * GET /api/groups (public read so external Explore visitors can filter by individual group)
    */
   app.get('/', async (c) => {
     const { results } = await c.env.DB.prepare(
@@ -68,6 +66,9 @@ export function createGroupRoutes(): Hono<AppEnv> {
 
     return c.json({ groups: results.map(serializeGroup) });
   });
+
+  // All mutating group operations require authentication
+  app.use('*', requireUser());
 
   /**
    * POST /api/groups

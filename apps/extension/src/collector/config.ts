@@ -59,6 +59,13 @@ export const CollectorRuntimeStateSchema = z.object({
   lastHeartbeatAt: z.iso.datetime({ offset: true }).nullable().default(null),
   lastParseHealth: z.number().min(0).max(1).nullable().default(null),
   lastError: z.string().nullable().default(null),
+  avgSecondsPerGroup: z.number().int().min(5).max(600).default(35),
+  lastScanDurationSeconds: z.number().int().nonnegative().nullable().default(null),
+  scopeName: z.string().nullable().default(null),
+  scopeTotalGroups: z.number().int().nonnegative().default(0),
+  scopeScannedInRound: z.number().int().nonnegative().default(0),
+  scopeCurrentRound: z.number().int().min(1).default(1),
+  scopeProgressPct: z.number().int().min(0).max(100).default(0),
 });
 export type CollectorRuntimeState = z.infer<typeof CollectorRuntimeStateSchema>;
 

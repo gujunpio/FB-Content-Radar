@@ -2,6 +2,7 @@ import {
   AiSettingsSchema,
   FeedWindowSchema,
   ScoringConfigSchema,
+  TvTopLimitSchema,
 } from '@group-trend-radar/shared';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -15,6 +16,7 @@ import {
 const TvSettingsSchema = z.object({
   intervalSeconds: z.number().int().min(5).max(120),
   window: FeedWindowSchema,
+  topLimit: TvTopLimitSchema.optional(),
 });
 
 const PutSettingsSchema = z.object({
