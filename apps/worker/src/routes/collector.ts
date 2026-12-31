@@ -2,8 +2,6 @@ import {
   CollectorHeartbeatSchema,
   IngestBatchSchema,
   TIER_INTERVAL_HOURS,
-  computeEngagement,
-  computeHotScore,
   computeTextHash,
   type GroupTier,
 } from '@group-trend-radar/shared';
@@ -11,7 +9,6 @@ import { Hono } from 'hono';
 import { requireApiToken, type AppEnv } from '../lib/auth.js';
 import { copyPostImagesToR2, type ImageFetcher } from '../lib/images.js';
 import { resolveScopeAndProgress } from '../lib/scope.js';
-import { getScoringConfig } from '../lib/settings.js';
 
 interface GroupRow {
   id: string;
@@ -36,6 +33,8 @@ interface ExistingPostRow {
   comments: number | null;
   shares: number | null;
   hot_score: number;
+  prev_total_engagement: number | null;
+  engagement_growth: number;
   first_seen_at: string;
   last_seen_at: string;
 }
@@ -184,7 +183,7 @@ export function createCollectorRoutes(options?: { imageFetcher?: ImageFetcher })
     const currentGroupName = parsed.data.currentGroupName ?? null;
     const groupsScannedToday = parsed.data.groupsScannedToday ?? 0;
     const avgSecondsPerGroup = parsed.data.avgSecondsPerGroup ?? 30;
-    const maxPostAgeDays = parsed.data.maxPostAgeDays ?? 14;
+    const maxPostAgeDays = parsed.data.maxPostAgeDays ?? 30;
 
     await c.env.DB.prepare(
       `INSERT INTO collector_state (
@@ -282,9 +281,6 @@ export function createCollectorRoutes(options?: { imageFetcher?: ImageFetcher })
       return c.json({ error: `Unknown groupId: ${batch.groupId}` }, 404);
     }
 
-    const scoringConfig = await getScoringConfig(c.env.DB);
-    d1RowsRead += 1;
-
     let inserted = 0;
     let updated = 0;
     let skipped = 0;
@@ -294,7 +290,8 @@ export function createCollectorRoutes(options?: { imageFetcher?: ImageFetcher })
 
       const existingQuery = await c.env.DB.prepare(
         `SELECT id, fb_post_id, group_id, url, author_name, text, text_hash, type, posted_at,
-                reactions, comments, shares, hot_score, first_seen_at, last_seen_at
+                reactions, comments, shares, hot_score, prev_total_engagement, engagement_growth,
+                first_seen_at, last_seen_at
          FROM posts
          WHERE fb_post_id = ?`,
       )
@@ -336,47 +333,21 @@ export function createCollectorRoutes(options?: { imageFetcher?: ImageFetcher })
         latestSnap.shares === post.shares;
 
       if (!fieldsUnchanged) {
-        let prevE: number | null = null;
-        let hoursBetween: number | null = null;
-        if (latestSnap) {
-          prevE = computeEngagement(
-            {
-              reactions: latestSnap.reactions,
-              comments: latestSnap.comments,
-              shares: latestSnap.shares,
-            },
-            scoringConfig,
-          );
-          const prevMs = Date.parse(latestSnap.captured_at);
-          if (Number.isFinite(prevMs)) {
-            hoursBetween = Math.max((now.getTime() - prevMs) / 3_600_000, 0);
-          }
-        }
+        // Simple, transparent total engagement = Reactions + Comments + Shares
+        const newTotalEngagement =
+          Math.max(0, post.reactions ?? 0) +
+          Math.max(0, post.comments ?? 0) +
+          Math.max(0, post.shares ?? 0);
 
         const firstSeenAt = existing?.first_seen_at ?? nowIso;
-        const scoreResult = computeHotScore(
-          {
-            metrics: {
-              reactions: post.reactions,
-              comments: post.comments,
-              shares: post.shares,
-            },
-            postedAt: post.postedAt,
-            firstSeenAt,
-            now,
-            groupMedianE30d: group.median_engagement,
-            previousEngagement: prevE,
-            hoursBetweenSnapshots: hoursBetween,
-          },
-          scoringConfig,
-        );
 
         if (!existing) {
           const insertRes = await c.env.DB.prepare(
             `INSERT INTO posts (
                id, fb_post_id, group_id, url, author_name, text, text_hash, type, posted_at,
-               reactions, comments, shares, hot_score, first_seen_at, last_seen_at, pinned, hidden
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`,
+               reactions, comments, shares, hot_score, prev_total_engagement, engagement_growth,
+               first_seen_at, last_seen_at, pinned, hidden
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, 0)`,
           )
             .bind(
               postId,
@@ -391,7 +362,8 @@ export function createCollectorRoutes(options?: { imageFetcher?: ImageFetcher })
               post.reactions,
               post.comments,
               post.shares,
-              scoreResult.score,
+              newTotalEngagement,
+              newTotalEngagement,
               firstSeenAt,
               nowIso,
             )
@@ -399,10 +371,24 @@ export function createCollectorRoutes(options?: { imageFetcher?: ImageFetcher })
           d1RowsWritten += insertRes.meta?.rows_written ?? 0;
           inserted += 1;
         } else {
+          const oldTotalEngagement =
+            Math.max(0, existing.reactions ?? 0) +
+            Math.max(0, existing.comments ?? 0) +
+            Math.max(0, existing.shares ?? 0);
+          const nextPrevTotal =
+            newTotalEngagement !== oldTotalEngagement
+              ? oldTotalEngagement
+              : (existing.prev_total_engagement ?? oldTotalEngagement);
+          const nextGrowth =
+            newTotalEngagement !== oldTotalEngagement
+              ? newTotalEngagement - oldTotalEngagement
+              : existing.engagement_growth;
+
           const updateRes = await c.env.DB.prepare(
             `UPDATE posts
              SET url = ?, author_name = ?, text = ?, text_hash = ?, type = ?, posted_at = ?,
-                 reactions = ?, comments = ?, shares = ?, hot_score = ?, last_seen_at = ?
+                 reactions = ?, comments = ?, shares = ?, hot_score = ?,
+                 prev_total_engagement = ?, engagement_growth = ?, last_seen_at = ?
              WHERE id = ?`,
           )
             .bind(
@@ -415,7 +401,9 @@ export function createCollectorRoutes(options?: { imageFetcher?: ImageFetcher })
               post.reactions,
               post.comments,
               post.shares,
-              scoreResult.score,
+              newTotalEngagement,
+              nextPrevTotal,
+              nextGrowth,
               nowIso,
               postId,
             )

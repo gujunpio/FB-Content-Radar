@@ -535,7 +535,6 @@ describe('Phase 1 Backend: Schema, Tokens, Group Import, Idempotent Ingest, R2, 
 
     expect(cronReport.postsDeleted).toBe(1);
     expect(cronReport.imagesDeleted).toBe(1);
-    expect(cronReport.postsRescored).toBeGreaterThanOrEqual(1);
 
     // Unpinned old post & its R2 object are gone
     const unpinnedAfter = await testEnv.DB.prepare('SELECT id FROM posts WHERE id = ?')
@@ -551,11 +550,51 @@ describe('Phase 1 Backend: Schema, Tokens, Group Import, Idempotent Ingest, R2, 
     expect(pinnedAfter).not.toBeNull();
     expect(await testEnv.IMAGES.get(pinnedImg!.r2_key)).not.toBeNull();
 
-    // Recent post's hot_score decayed by ~50% after 36 hours
-    const recentAfter = await testEnv.DB.prepare('SELECT hot_score FROM posts WHERE id = ?')
+    // Recent post's hot_score equals exact Total Engagement (100 + 20 + 5 = 125)
+    const recentAfter = await testEnv.DB.prepare(
+      'SELECT hot_score, engagement_growth FROM posts WHERE id = ?',
+    )
       .bind(recentBefore!.id)
-      .first<{ hot_score: number }>();
-    expect(recentAfter!.hot_score).toBeLessThan(recentBefore!.hot_score * 0.6);
+      .first<{ hot_score: number; engagement_growth: number }>();
+    expect(recentAfter!.hot_score).toBe(125);
+    expect(recentAfter!.engagement_growth).toBe(0);
+
+    // Re-scanning the post with higher engagement calculates growth delta (+45)
+    await req(app, '/api/ingest', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ingestToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        scanId: crypto.randomUUID(),
+        groupId: group.id,
+        parseHealth: 1,
+        posts: [
+          {
+            fbPostId: 'cron_recent_post',
+            url: 'https://www.facebook.com/groups/2457381621252720/posts/5001/',
+            authorName: 'Recent Author',
+            text: 'Recent hot post',
+            type: 'text',
+            imageUrls: [],
+            postedAt: twoHoursAgo,
+            reactions: 140,
+            comments: 25,
+            shares: 5,
+          },
+        ],
+      }),
+    });
+
+    const afterGrowth = await testEnv.DB.prepare(
+      'SELECT hot_score, prev_total_engagement, engagement_growth FROM posts WHERE id = ?',
+    )
+      .bind(recentBefore!.id)
+      .first<{ hot_score: number; prev_total_engagement: number; engagement_growth: number }>();
+    expect(afterGrowth?.hot_score).toBe(170);
+    expect(afterGrowth?.prev_total_engagement).toBe(125);
+    expect(afterGrowth?.engagement_growth).toBe(45);
   });
 
   it('enforces PBKDF2 session auth, HttpOnly cookies, admin vs member RBAC, and login rate limiting', async () => {
@@ -1156,6 +1195,54 @@ describe('Phase 1 Backend: Schema, Tokens, Group Import, Idempotent Ingest, R2, 
     expect(publicExplore.posts).toHaveLength(4);
     expect(publicExplore.posts.every((p) => p.groupId === gHd.id)).toBe(true);
 
+    // Accent- and case-insensitive Vietnamese search matches scraped group names (e.g. "hai phong" -> "Dân sinh Hải Phòng")
+    const viSearchRes = await req(app, '/api/posts?window=14d&q=hai%20phong');
+    expect(viSearchRes.status).toBe(200);
+    const viSearchBody = (await viSearchRes.json()) as {
+      posts: Array<{ groupId: string; groupName: string }>;
+    };
+    expect(viSearchBody.posts.length).toBeGreaterThanOrEqual(2);
+    expect(viSearchBody.posts.every((p) => p.groupId === gHp.id)).toBe(true);
+
+    // Private group emptyReason flags group as isPrivate: true on GET /api/groups
+    const privRes = await req(app, '/api/groups', {
+      method: 'POST',
+      headers: { ...ADMIN_HEADER, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fbUrl: 'https://www.facebook.com/groups/700003',
+        name: 'Nhóm Nội Bộ Kín',
+        tags: [],
+        tier: 'B',
+      }),
+    });
+    const { group: gPriv } = (await privRes.json()) as { group: { id: string } };
+    await req(app, '/api/ingest', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ingestToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        scanId: crypto.randomUUID(),
+        groupId: gPriv.id,
+        emptyReason: 'private_group',
+        parseHealth: 0,
+        posts: [],
+      }),
+    });
+    const groupsCheckRes = await req(app, '/api/groups');
+    const groupsCheck = (await groupsCheckRes.json()) as {
+      groups: Array<{ id: string; isPrivate?: boolean; lastScanError?: string | null }>;
+    };
+    const privCheck = groupsCheck.groups.find((g) => g.id === gPriv.id);
+    expect(privCheck?.isPrivate).toBe(true);
+    expect(privCheck?.lastScanError).toBe('private_group');
+
+    // Public TV feed works directly without a token (so TV browsers can open / or /tv immediately)
+    const publicTvRes = await req(app, '/api/tv/feed');
+    expect(publicTvRes.status).toBe(200);
+
+    // Invalid TV token is still rejected
+    const badTvRes = await req(app, '/api/tv/feed?token=gtr_tv_invalid_token');
+    expect(badTvRes.status).toBe(401);
+
     // Deleting the saved list resets active_scope to 'all' and preserves all posts in Hải Phòng & Hải Dương
     const delListRes = await req(app, `/api/group-lists/${hdList.id}`, {
       method: 'DELETE',
@@ -1166,6 +1253,6 @@ describe('Phase 1 Backend: Schema, Tokens, Group Import, Idempotent Ingest, R2, 
     const allAfterDelRes = await req(app, '/api/posts?window=14d');
     const allAfterDel = (await allAfterDelRes.json()) as { posts: Array<{ fbPostId: string }> };
     expect(allAfterDel.posts.some((p) => p.fbPostId === 'hp_post_1')).toBe(true);
-    expect(allAfterDel.posts.some((p) => p.fbPostId === 'hd_post_1')).toBe(true);
+    expect(allAfterDel.posts.some((p) => p.fbPostId === 'hd_post_4')).toBe(true);
   });
 });

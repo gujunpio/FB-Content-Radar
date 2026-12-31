@@ -192,8 +192,13 @@ export function PostDetailDialog({
           <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
             <div className="flex flex-wrap items-center gap-2 text-[12px]">
               <span className="rounded-[100px] bg-meta-primary px-3 py-1 font-bold text-meta-canvas">
-                {VI.explore.hotScore}: {post.hotScore.toFixed(2)}
+                {VI.explore.hotScore}: {formatMetric(post.totalEngagement ?? Math.round(post.hotScore))}
               </span>
+              {(post.engagementGrowth ?? 0) > 0 && (
+                <span className="rounded-[100px] bg-meta-success px-3 py-1 font-bold text-meta-canvas">
+                  ▲ +{formatMetric(post.engagementGrowth ?? 0)}
+                </span>
+              )}
               <span className="rounded-[100px] bg-meta-surface-soft px-3 py-1 font-bold text-meta-ink">
                 👍 {VI.explore.metrics.reactions}: {formatMetric(post.reactions)}
               </span>

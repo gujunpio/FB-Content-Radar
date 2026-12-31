@@ -21,11 +21,11 @@ export const CollectorConfigSchema = z.object({
   breakMinMinutes: z.number().int().min(0).max(120).default(30),
   breakMaxMinutes: z.number().int().min(0).max(180).default(60),
   dailyCap: z.number().int().min(0).max(10000).default(0),
-  maxPostsPerGroup: z.number().int().min(5).max(50).default(20),
-  maxGroupDurationSeconds: z.number().int().min(15).max(300).default(90),
-  maxPostAgeDays: z.number().int().min(1).max(30).default(14),
-  scrollPauseMinSeconds: z.number().int().min(1).max(15).default(1),
-  scrollPauseMaxSeconds: z.number().int().min(1).max(20).default(2),
+  maxPostsPerGroup: z.number().int().min(5).max(500).default(500),
+  maxGroupDurationSeconds: z.number().int().min(15).max(600).default(600),
+  maxPostAgeDays: z.number().int().min(1).max(30).default(30),
+  scrollPauseMinSeconds: z.number().int().min(1).max(15).default(2),
+  scrollPauseMaxSeconds: z.number().int().min(1).max(20).default(4),
 });
 export type CollectorConfig = z.infer<typeof CollectorConfigSchema>;
 

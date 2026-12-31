@@ -68,7 +68,7 @@
       </div>
     </section>
 
-    <!-- Collapsible Auto & Worker Settings -->
+    <!-- Core Server & Scan Window Settings (Simplified) -->
     <details class="card settings-details">
       <summary id="settings-summary" class="settings-summary"></summary>
       <form id="settings-form" class="settings-form">
@@ -84,15 +84,16 @@
           <label id="lbl-max-post-age-days" for="inp-max-post-age-days"></label>
           <input id="inp-max-post-age-days" type="number" min="1" max="30" required>
         </div>
+        <button id="btn-save-settings" type="submit" class="btn btn-primary"></button>
+      </form>
+    </details>
+
+    <!-- Separate Box: Account Protection Pacing Settings (Optional, only when Continuous Mode is OFF) -->
+    <details class="card settings-details">
+      <summary id="pacing-summary" class="settings-summary"></summary>
+      <form id="pacing-form" class="settings-form">
+        <p id="pacing-note" class="muted" style="margin-bottom: 4px;"></p>
         <div class="field-grid">
-          <div class="field">
-            <label id="lbl-max-posts" for="inp-max-posts"></label>
-            <input id="inp-max-posts" type="number" min="5" max="50" required>
-          </div>
-          <div class="field">
-            <label id="lbl-max-duration" for="inp-max-duration"></label>
-            <input id="inp-max-duration" type="number" min="15" max="300" required>
-          </div>
           <div class="field">
             <label id="lbl-daily-cap" for="inp-daily-cap"></label>
             <input id="inp-daily-cap" type="number" min="0" max="10000" required>
@@ -110,7 +111,7 @@
             <input id="inp-break-max" type="number" min="0" max="180" required>
           </div>
         </div>
-        <button id="btn-save-settings" type="submit" class="btn btn-primary"></button>
+        <button id="btn-save-pacing" type="submit" class="btn btn-secondary"></button>
       </form>
     </details>
 
@@ -144,6 +145,7 @@
       <div class="diagnostics-body">
         <p id="diag-explain-html" class="muted"></p>
         <p id="diag-explain-json" class="muted"></p>
+        <p id="diag-fixture-hint" class="muted" hidden></p>
         <div class="action-row">
           <button id="btn-export-fixture" type="button" class="btn btn-secondary"></button>
           <button id="btn-export-json" type="button" class="btn btn-secondary"></button>

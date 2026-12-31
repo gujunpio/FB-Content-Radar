@@ -1,8 +1,6 @@
 import {
-  DEFAULT_SCORING_CONFIG,
   type AiSettings,
   type FeedWindow,
-  type ScoringConfig,
   type TokenKind,
   type TvTopLimit,
 } from '@group-trend-radar/shared';
@@ -28,9 +26,8 @@ const FALLBACK_AI_SETTINGS: AiSettings = {
 };
 
 export function SettingsPage({ user }: SettingsPageProps) {
-  const [scoring, setScoring] = useState<ScoringConfig>(DEFAULT_SCORING_CONFIG);
   const [tvInterval, setTvInterval] = useState(20);
-  const [tvWindow, setTvWindow] = useState<FeedWindow>('7d');
+  const [tvWindow, setTvWindow] = useState<FeedWindow>('30d');
   const [tvTopLimit, setTvTopLimit] = useState<TvTopLimit>(20);
   const [ai, setAi] = useState<AiSettings>(FALLBACK_AI_SETTINGS);
   const [openrouterKeyConfigured, setOpenrouterKeyConfigured] = useState(false);
@@ -52,9 +49,6 @@ export function SettingsPage({ user }: SettingsPageProps) {
         api.getTokens(),
         api.getAiUsage().catch(() => null),
       ]);
-      if (settingsRes.settings.scoring) {
-        setScoring(settingsRes.settings.scoring);
-      }
       if (settingsRes.settings.tv) {
         setTvInterval(settingsRes.settings.tv.intervalSeconds);
         setTvWindow(settingsRes.settings.tv.window);
@@ -85,18 +79,6 @@ export function SettingsPage({ user }: SettingsPageProps) {
     );
   }
 
-  const handleSaveScoring = async (e: FormEvent) => {
-    e.preventDefault();
-    setStatusMessage('');
-    setError(null);
-    try {
-      await api.putSettings({ scoring });
-      setStatusMessage(VI.settings.saved);
-    } catch {
-      setError(VI.common.errorGeneric);
-    }
-  };
-
   const handleSaveTv = async (e: FormEvent) => {
     e.preventDefault();
     setStatusMessage('');
@@ -105,6 +87,13 @@ export function SettingsPage({ user }: SettingsPageProps) {
       await api.putSettings({
         tv: { intervalSeconds: tvInterval, window: tvWindow, topLimit: tvTopLimit },
       });
+      // Clear any previous local TV overrides in this browser so opening /tv immediately uses the saved Settings
+      try {
+        window.localStorage.removeItem('gtr_tv_top_limit');
+        window.localStorage.removeItem('gtr_tv_window');
+      } catch {
+        // ignore
+      }
       setStatusMessage(VI.settings.saved);
     } catch {
       setError(VI.common.errorGeneric);
@@ -186,56 +175,13 @@ export function SettingsPage({ user }: SettingsPageProps) {
         </p>
       )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Scoring config */}
-        <form
-          onSubmit={handleSaveScoring}
-          className="space-y-5 rounded-[24px] border border-meta-hairline-soft bg-meta-canvas p-6 sm:p-8"
-        >
-          <h2 className="text-[18px] font-bold text-meta-ink-deep">{VI.settings.scoringTitle}</h2>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {(
-              [
-                ['reactionWeight', VI.settings.reactionWeight],
-                ['commentWeight', VI.settings.commentWeight],
-                ['shareWeight', VI.settings.shareWeight],
-                ['halfLifeHours', VI.settings.halfLifeHours],
-                ['minMedianFloor', VI.settings.minMedianFloor],
-                ['maxOutlierMultiplier', VI.settings.maxOutlierMultiplier],
-              ] as const
-            ).map(([key, label]) => (
-              <div key={key}>
-                <label htmlFor={`sc-${key}`} className="block text-[12px] font-bold text-meta-charcoal">
-                  {label}
-                </label>
-                <input
-                  id={`sc-${key}`}
-                  type="number"
-                  step="any"
-                  min={key === 'halfLifeHours' || key === 'minMedianFloor' ? 1 : 0}
-                  value={scoring[key]}
-                  onChange={(e) =>
-                    setScoring((prev) => ({ ...prev, [key]: Number(e.target.value) }))
-                  }
-                  className="mt-1.5 h-11 w-full rounded-[8px] border border-meta-hairline bg-meta-canvas px-3 text-[14px] text-meta-ink"
-                />
-              </div>
-            ))}
-          </div>
-          <button
-            type="submit"
-            className="min-h-11 rounded-[100px] bg-meta-primary px-7 py-2.5 text-[14px] font-bold tracking-[-0.14px] text-meta-canvas hover:bg-meta-primary-deep cursor-pointer"
-          >
-            {VI.settings.saveScoring}
-          </button>
-        </form>
-
-        {/* TV wall config */}
-        <form
-          onSubmit={handleSaveTv}
-          className="space-y-5 rounded-[24px] border border-meta-hairline-soft bg-meta-canvas p-6 sm:p-8"
-        >
-          <h2 className="text-[18px] font-bold text-meta-ink-deep">{VI.settings.tvTitle}</h2>
+      {/* TV wall config */}
+      <form
+        onSubmit={handleSaveTv}
+        className="space-y-5 rounded-[24px] border border-meta-hairline-soft bg-meta-canvas p-6 sm:p-8"
+      >
+        <h2 className="text-[18px] font-bold text-meta-ink-deep">{VI.settings.tvTitle}</h2>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div>
             <label htmlFor="tv-interval" className="block text-[12px] font-bold text-meta-charcoal">
               {VI.settings.tvInterval}
@@ -283,14 +229,14 @@ export function SettingsPage({ user }: SettingsPageProps) {
               <option value={50}>Top 50</option>
             </select>
           </div>
-          <button
-            type="submit"
-            className="min-h-11 rounded-[100px] bg-meta-primary px-7 py-2.5 text-[14px] font-bold tracking-[-0.14px] text-meta-canvas hover:bg-meta-primary-deep cursor-pointer"
-          >
-            {VI.settings.saveTv}
-          </button>
-        </form>
-      </div>
+        </div>
+        <button
+          type="submit"
+          className="min-h-11 rounded-[100px] bg-meta-primary px-7 py-2.5 text-[14px] font-bold tracking-[-0.14px] text-meta-canvas hover:bg-meta-primary-deep cursor-pointer"
+        >
+          {VI.settings.saveTv}
+        </button>
+      </form>
 
       {/* OpenRouter AI & Brand Voice */}
       <form

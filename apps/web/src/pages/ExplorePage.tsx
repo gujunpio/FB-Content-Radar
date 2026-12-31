@@ -26,7 +26,6 @@ export function ExplorePage({ user }: ExplorePageProps) {
   const [type, setType] = useState('');
   const [sort, setSort] = useState('hot');
   const [q, setQ] = useState('');
-  const [includeHidden, setIncludeHidden] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
 
   const [groups, setGroups] = useState<GroupItem[]>([]);
@@ -87,7 +86,6 @@ export function ExplorePage({ user }: ExplorePageProps) {
           type: type || undefined,
           sort,
           q: q.trim() || undefined,
-          includeHidden: user ? includeHidden : false,
         });
         setPosts(res.posts);
         setLastRefreshedAt(res.updatedAt);
@@ -104,7 +102,7 @@ export function ExplorePage({ user }: ExplorePageProps) {
         }
       }
     },
-    [windowKey, listId, groupId, tag, type, sort, q, includeHidden, user],
+    [windowKey, listId, groupId, tag, type, sort, q],
   );
 
   useEffect(() => {
@@ -147,11 +145,7 @@ export function ExplorePage({ user }: ExplorePageProps) {
   const handleToggleHide = async (post: RankedPostItem) => {
     if (!user) return;
     const updated = await api.patchPost(post.id, { hidden: !post.hidden });
-    setPosts((prev) =>
-      includeHidden
-        ? prev.map((p) => (p.id === post.id ? { ...p, hidden: updated.hidden } : p))
-        : prev.filter((p) => p.id !== post.id),
-    );
+    setPosts((prev) => prev.filter((p) => p.id !== post.id));
     setSelectedPost((prev) => (prev?.id === post.id ? { ...prev, hidden: updated.hidden } : prev));
   };
 
@@ -208,12 +202,19 @@ export function ExplorePage({ user }: ExplorePageProps) {
               </span>
               {progress.currentGroupName && (
                 <span className="text-meta-steel">
-                  · Đang quét: <strong className="text-meta-ink">{progress.currentGroupName}</strong>
+                  · Đang quét:{' '}
+                  <strong className="text-meta-ink">{progress.currentGroupName}</strong>
+                  {typeof progress.currentGroupPostsCount === 'number'
+                    ? ` (đã tìm thấy ${progress.currentGroupPostsCount} bài trong ${progress.maxPostAgeDays} ngày)`
+                    : ''}
                 </span>
               )}
             </div>
             <span className="text-[12px] text-meta-steel">
-              Phạm vi quét bài: {progress.maxPostAgeDays} ngày · Tốc độ: ~{progress.avgSecondsPerGroup}s/nhóm
+              Phạm vi quét: {progress.maxPostAgeDays} ngày · Tổng kho:{' '}
+              <strong className="text-meta-ink">
+                {progress.postsInScanWindow ?? posts.length} bài
+              </strong>
             </span>
           </div>
 
@@ -324,8 +325,8 @@ export function ExplorePage({ user }: ExplorePageProps) {
             className="mt-1.5 h-11 w-full rounded-[8px] border border-meta-hairline bg-meta-canvas px-3 text-[14px] text-meta-ink"
           >
             <option value="hot">{VI.explore.sorts.hot}</option>
+            <option value="growth">{VI.explore.sorts.growth}</option>
             <option value="newest">{VI.explore.sorts.newest}</option>
-            <option value="engagement">{VI.explore.sorts.engagement}</option>
           </select>
         </div>
 
@@ -368,22 +369,6 @@ export function ExplorePage({ user }: ExplorePageProps) {
               </select>
             </div>
           )}
-
-          {user && (
-            <label
-              htmlFor="filter-hidden"
-              className="inline-flex items-center gap-2 text-[13px] font-medium text-meta-charcoal cursor-pointer"
-            >
-              <input
-                id="filter-hidden"
-                type="checkbox"
-                checked={includeHidden}
-                onChange={(e) => setIncludeHidden(e.target.checked)}
-                className="h-4 w-4 accent-meta-fb-blue"
-              />
-              {VI.explore.showHidden}
-            </label>
-          )}
         </div>
       </section>
 
@@ -423,9 +408,22 @@ export function ExplorePage({ user }: ExplorePageProps) {
                       </p>
                     </div>
                   </div>
-                  <span className="shrink-0 rounded-[100px] bg-meta-surface-soft px-2.5 py-1 text-[12px] font-bold text-meta-primary">
-                    {post.hotScore.toFixed(1)}
-                  </span>
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <span
+                      title="Tổng tương tác (Cảm xúc + Bình luận + Chia sẻ)"
+                      className="rounded-[100px] bg-meta-surface-soft px-2.5 py-1 text-[12px] font-bold text-meta-primary"
+                    >
+                      Tổng {formatMetric(post.totalEngagement ?? Math.round(post.hotScore))}
+                    </span>
+                    {(post.engagementGrowth ?? 0) > 0 && (
+                      <span
+                        title="Tăng trưởng tương tác so với lần quét trước"
+                        className="inline-flex items-center gap-0.5 rounded-[100px] bg-meta-success/15 px-2 py-0.5 text-[11px] font-bold text-meta-success"
+                      >
+                        ▲ +{formatMetric(post.engagementGrowth ?? 0)}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {post.images[0] && (

@@ -27,6 +27,7 @@ interface GroupDbRow {
   next_scan_at: string | null;
   fail_count: number;
   median_engagement: number;
+  last_scan_error?: string | null;
 }
 
 function serializeGroup(row: GroupDbRow) {
@@ -36,6 +37,7 @@ function serializeGroup(row: GroupDbRow) {
   } catch {
     tags = [];
   }
+  const lastScanError = row.last_scan_error ?? null;
   return {
     id: row.id,
     fbUrl: row.fb_url,
@@ -48,6 +50,8 @@ function serializeGroup(row: GroupDbRow) {
     nextScanAt: row.next_scan_at,
     failCount: row.fail_count,
     medianEngagement: row.median_engagement,
+    lastScanError,
+    isPrivate: lastScanError === 'private_group',
   };
 }
 
@@ -59,9 +63,11 @@ export function createGroupRoutes(): Hono<AppEnv> {
    */
   app.get('/', async (c) => {
     const { results } = await c.env.DB.prepare(
-      `SELECT id, fb_url, name, tags, tier, active, status, last_scanned_at, next_scan_at, fail_count, median_engagement
-       FROM groups
-       ORDER BY active DESC, tier ASC, name ASC`,
+      `SELECT g.id, g.fb_url, g.name, g.tags, g.tier, g.active, g.status,
+              g.last_scanned_at, g.next_scan_at, g.fail_count, g.median_engagement,
+              (SELECT sr.error FROM scan_runs sr WHERE sr.group_id = g.id ORDER BY sr.started_at DESC LIMIT 1) AS last_scan_error
+       FROM groups g
+       ORDER BY g.active DESC, g.tier ASC, g.name ASC`,
     ).all<GroupDbRow>();
 
     return c.json({ groups: results.map(serializeGroup) });

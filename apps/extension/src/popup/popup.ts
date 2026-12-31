@@ -45,6 +45,7 @@ interface FixtureExportResponse {
 
 let currentReport: Phase0Export | null = null;
 let currentConfig: CollectorConfig | null = null;
+let fixtureTargetTabId: number | null = null;
 let awaitingClearConfirm = false;
 
 function byId<T extends HTMLElement>(id: string): T {
@@ -101,14 +102,16 @@ function initStaticLabels(): void {
   byId<HTMLElement>('lbl-worker-url').textContent = VI.autoSettings.workerUrlLabel;
   byId<HTMLInputElement>('inp-worker-url').placeholder = VI.autoSettings.workerUrlPlaceholder;
   byId<HTMLElement>('lbl-ingest-token').textContent = VI.autoSettings.ingestTokenLabel;
-  byId<HTMLElement>('lbl-daily-cap').textContent = VI.autoSettings.dailyCapLabel;
-  byId<HTMLElement>('lbl-session-limit').textContent = VI.autoSettings.sessionLimitLabel;
-  byId<HTMLElement>('lbl-break-min').textContent = VI.autoSettings.breakMinLabel;
-  byId<HTMLElement>('lbl-break-max').textContent = VI.autoSettings.breakMaxLabel;
-  byId<HTMLElement>('lbl-max-posts').textContent = VI.autoSettings.maxPostsLabel;
-  byId<HTMLElement>('lbl-max-duration').textContent = VI.autoSettings.maxDurationLabel;
   byId<HTMLElement>('lbl-max-post-age-days').textContent = VI.autoSettings.maxPostAgeDaysLabel;
   byId<HTMLButtonElement>('btn-save-settings').textContent = VI.autoSettings.saveBtn;
+
+  byId<HTMLElement>('pacing-summary').textContent = VI.pacingSettings.summary;
+  byId<HTMLElement>('pacing-note').textContent = VI.pacingSettings.note;
+  byId<HTMLElement>('lbl-daily-cap').textContent = VI.pacingSettings.dailyCapLabel;
+  byId<HTMLElement>('lbl-session-limit').textContent = VI.pacingSettings.sessionLimitLabel;
+  byId<HTMLElement>('lbl-break-min').textContent = VI.pacingSettings.breakMinLabel;
+  byId<HTMLElement>('lbl-break-max').textContent = VI.pacingSettings.breakMaxLabel;
+  byId<HTMLButtonElement>('btn-save-pacing').textContent = VI.pacingSettings.saveBtn;
 
   byId<HTMLElement>('tab-heading').textContent = VI.currentTabHeading;
   byId<HTMLButtonElement>('btn-scan-now').textContent = VI.actions.scanNow;
@@ -170,7 +173,9 @@ function renderGroupRow(group: GroupFeasibilityReport): HTMLTableRowElement {
 
 function populateSettingsForm(cfg: CollectorConfig): void {
   const activeEl = document.activeElement;
-  const isEditingForm = activeEl instanceof HTMLInputElement && activeEl.closest('#settings-form');
+  const isEditingForm =
+    activeEl instanceof HTMLInputElement &&
+    Boolean(activeEl.closest('#settings-form') || activeEl.closest('#pacing-form'));
   byId<HTMLInputElement>('mode-assist').checked = cfg.mode === 'assist';
   byId<HTMLInputElement>('mode-auto').checked = cfg.mode === 'auto';
   byId<HTMLInputElement>('continuous-mode-toggle').checked = cfg.continuousMode;
@@ -178,13 +183,11 @@ function populateSettingsForm(cfg: CollectorConfig): void {
 
   byId<HTMLInputElement>('inp-worker-url').value = cfg.workerBaseUrl;
   byId<HTMLInputElement>('inp-ingest-token').value = cfg.ingestToken;
+  byId<HTMLInputElement>('inp-max-post-age-days').value = String(cfg.maxPostAgeDays);
   byId<HTMLInputElement>('inp-daily-cap').value = String(cfg.dailyCap);
   byId<HTMLInputElement>('inp-session-limit').value = String(cfg.sessionGroupLimit);
   byId<HTMLInputElement>('inp-break-min').value = String(cfg.breakMinMinutes);
   byId<HTMLInputElement>('inp-break-max').value = String(cfg.breakMaxMinutes);
-  byId<HTMLInputElement>('inp-max-posts').value = String(cfg.maxPostsPerGroup);
-  byId<HTMLInputElement>('inp-max-duration').value = String(cfg.maxGroupDurationSeconds);
-  byId<HTMLInputElement>('inp-max-post-age-days').value = String(cfg.maxPostAgeDays);
 }
 
 function renderState(state: StateResponse): void {
@@ -261,7 +264,6 @@ function renderState(state: StateResponse): void {
   }
 
   byId<HTMLParagraphElement>('runtime-speed').textContent = VI.modeSection.speedSummary(
-    runtime.avgSecondsPerGroup || 35,
     state.collectorConfig.maxPostAgeDays,
   );
 
@@ -289,7 +291,9 @@ function renderState(state: StateResponse): void {
   const blockedBanner = byId<HTMLDivElement>('blocked-banner');
   const blockedText = byId<HTMLParagraphElement>('blocked-banner-text');
   const showStoppedBanner =
-    isStopped && runtime.stopReason !== 'manual_stop' && Boolean(runtime.stopReason ?? state.lastBlockedReason);
+    isStopped &&
+    runtime.stopReason !== 'manual_stop' &&
+    Boolean(runtime.stopReason ?? state.lastBlockedReason);
   if (showStoppedBanner) {
     blockedText.textContent = VI.modeSection.stoppedNotice(
       runtime.stopReason ?? state.lastBlockedReason,
@@ -299,12 +303,16 @@ function renderState(state: StateResponse): void {
     blockedBanner.hidden = true;
   }
 
-  const hasLowHealth = state.report.groups.some(
-    (g) => g.totalArticlesSeen > 0 && g.parseHealth < PARSE_HEALTH_THRESHOLD,
-  );
+  // Only warn when Link or Content extraction actually dropped below 80% (avoid false alarm on 0-like posts)
+  const hasRealParseIssue = state.report.groups.some((g) => {
+    if (g.totalArticlesSeen === 0) return false;
+    const linkRate = g.withPermalinkCount / g.totalArticlesSeen;
+    const contentRate = g.withContentCount / g.totalArticlesSeen;
+    return linkRate < PARSE_HEALTH_THRESHOLD || contentRate < PARSE_HEALTH_THRESHOLD;
+  });
   const lowHealthBanner = byId<HTMLDivElement>('low-health-banner');
   lowHealthBanner.textContent = VI.summary.lowHealthWarning;
-  lowHealthBanner.hidden = !hasLowHealth;
+  lowHealthBanner.hidden = !hasRealParseIssue;
 
   byId<HTMLElement>('stat-groups-val').textContent = String(state.report.summary.groupsCount);
   byId<HTMLElement>('stat-posts-val').textContent = String(state.report.summary.totalPosts);
@@ -329,9 +337,27 @@ function renderState(state: StateResponse): void {
   }
 }
 
+function isUrlOnFacebook(url: string | undefined): boolean {
+  if (!url) return false;
+  try {
+    return isFacebookHost(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
 async function getActiveTab(): Promise<chrome.tabs.Tab | null> {
   const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
   return tabs[0] ?? null;
+}
+
+async function findAnyOpenFacebookGroupTab(): Promise<chrome.tabs.Tab | null> {
+  const tabs = await chrome.tabs.query({ currentWindow: true });
+  const groupTab = tabs.find(
+    (t) => typeof t.id === 'number' && isUrlOnFacebook(t.url) && /\/groups\//i.test(t.url ?? ''),
+  );
+  if (groupTab) return groupTab;
+  return tabs.find((t) => typeof t.id === 'number' && isUrlOnFacebook(t.url)) ?? null;
 }
 
 async function refreshState(): Promise<void> {
@@ -345,22 +371,35 @@ async function refreshTabContext(): Promise<void> {
   const statusEl = byId<HTMLParagraphElement>('tab-status');
   const scanBtn = byId<HTMLButtonElement>('btn-scan-now');
   const fixtureBtn = byId<HTMLButtonElement>('btn-export-fixture');
+  const fixtureHint = byId<HTMLParagraphElement>('diag-fixture-hint');
 
   const tab = await getActiveTab();
-  let onFacebook = false;
-  if (tab?.url) {
-    try {
-      onFacebook = isFacebookHost(new URL(tab.url).hostname);
-    } catch {
-      onFacebook = false;
-    }
-  }
+  const onFacebook = isUrlOnFacebook(tab?.url);
+
   if (!tab?.id || !onFacebook) {
     statusEl.textContent = VI.notOnGroupPage;
     scanBtn.disabled = true;
-    fixtureBtn.disabled = true;
+
+    // Even if user opened popup while on the Web App tab, allow exporting HTML from any open Facebook tab!
+    const fallbackFbTab = await findAnyOpenFacebookGroupTab();
+    if (fallbackFbTab?.id) {
+      fixtureTargetTabId = fallbackFbTab.id;
+      fixtureBtn.disabled = false;
+      fixtureHint.textContent = VI.diagnostics.readyFromOtherTab(
+        fallbackFbTab.title || fallbackFbTab.url || 'Facebook',
+      );
+      fixtureHint.hidden = false;
+    } else {
+      fixtureTargetTabId = null;
+      fixtureBtn.disabled = true;
+      fixtureHint.textContent = VI.diagnostics.needFacebookTab;
+      fixtureHint.hidden = false;
+    }
     return;
   }
+
+  fixtureTargetTabId = tab.id;
+  fixtureHint.hidden = true;
 
   try {
     const context = (await chrome.tabs.sendMessage(tab.id, {
@@ -381,7 +420,7 @@ async function refreshTabContext(): Promise<void> {
   } catch {
     statusEl.textContent = VI.statusMessages.scanError;
     scanBtn.disabled = true;
-    fixtureBtn.disabled = true;
+    fixtureBtn.disabled = false;
   }
 }
 
@@ -394,6 +433,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const modeAuto = byId<HTMLInputElement>('mode-auto');
   const continuousToggle = byId<HTMLInputElement>('continuous-mode-toggle');
   const settingsForm = byId<HTMLFormElement>('settings-form');
+  const pacingForm = byId<HTMLFormElement>('pacing-form');
   const resumeBtn = byId<HTMLButtonElement>('btn-manual-resume');
   const uploadBtn = byId<HTMLButtonElement>('btn-upload-now');
   const scanBtn = byId<HTMLButtonElement>('btn-scan-now');
@@ -460,6 +500,19 @@ document.addEventListener('DOMContentLoaded', () => {
       continuousMode: continuousToggle.checked,
       workerBaseUrl,
       ingestToken: byId<HTMLInputElement>('inp-ingest-token').value.trim(),
+      maxPostAgeDays: Math.min(
+        30,
+        Math.max(1, Number(byId<HTMLInputElement>('inp-max-post-age-days').value) || 30),
+      ),
+    };
+    void saveConfig(nextConfig);
+  });
+
+  pacingForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!currentConfig) return;
+    const nextConfig: CollectorConfig = {
+      ...currentConfig,
       dailyCap: Math.min(
         10000,
         Math.max(0, Number.parseInt(byId<HTMLInputElement>('inp-daily-cap').value, 10) || 0),
@@ -470,18 +523,6 @@ document.addEventListener('DOMContentLoaded', () => {
       ),
       breakMinMinutes: Math.max(0, Number(byId<HTMLInputElement>('inp-break-min').value) || 0),
       breakMaxMinutes: Math.max(0, Number(byId<HTMLInputElement>('inp-break-max').value) || 0),
-      maxPostsPerGroup: Math.min(
-        50,
-        Math.max(5, Number(byId<HTMLInputElement>('inp-max-posts').value) || 20),
-      ),
-      maxGroupDurationSeconds: Math.min(
-        300,
-        Math.max(15, Number(byId<HTMLInputElement>('inp-max-duration').value) || 90),
-      ),
-      maxPostAgeDays: Math.min(
-        30,
-        Math.max(1, Number(byId<HTMLInputElement>('inp-max-post-age-days').value) || 14),
-      ),
     };
     void saveConfig(nextConfig);
   });
@@ -546,13 +587,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
   fixtureBtn.addEventListener('click', () => {
     void (async () => {
-      const tab = await getActiveTab();
-      if (!tab?.id) {
+      const targetId = fixtureTargetTabId ?? (await findAnyOpenFacebookGroupTab())?.id ?? null;
+      if (!targetId) {
         setLiveStatus(VI.statusMessages.exportFixtureError);
         return;
       }
       try {
-        const result = (await chrome.tabs.sendMessage(tab.id, {
+        const result = (await chrome.tabs.sendMessage(targetId, {
           type: 'EXPORT_FIXTURE',
         })) as FixtureExportResponse;
         if (result?.ok) {

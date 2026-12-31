@@ -19,12 +19,23 @@ export interface AutoScrollScanResult {
     | 'max_duration'
     | 'max_post_age'
     | 'already_seen'
+    | 'private_group'
     | 'feed_exhausted';
 }
 
-const ALREADY_SEEN_STOP_COUNT = 3;
-const OLD_POST_AGE_STOP_COUNT = 3;
-const STALL_SCROLL_LIMIT = 2;
+const CONSECUTIVE_OLD_POSTS_STOP = 5;
+const STALL_SCROLL_LIMIT = 5;
+const INITIAL_FEED_WAIT_MAX_MS = 4_500;
+const INITIAL_FEED_POLL_MS = 450;
+
+const PRIVATE_GROUP_RE =
+  /(nhóm riêng tư|private group|chỉ thành viên mới có thể xem|only members can see|tham gia nhóm để xem|join this group to view|bạn không thể xem nội dung này|this content isn't available)/i;
+
+function isPrivateOrJoinRequiredGroup(doc: Document): boolean {
+  const main = doc.querySelector('[role="main"]') ?? doc.body;
+  const text = (main?.textContent ?? '').slice(0, 6000);
+  return PRIVATE_GROUP_RE.test(text);
+}
 
 export function isPostOlderThanCutoff(
   postedAt: string | null,
@@ -46,11 +57,15 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Execute a bounded, polite single-group scroll scan in Auto mode (Section 5.2 & 5.3):
+ * Execute a thorough single-group scroll scan in Auto mode:
+ * - Waits up to 4.5s for Facebook's SPA feed to finish hydrating initial posts.
  * - Stops immediately on checkpoint / CAPTCHA / login prompt / block notice.
- * - Stops at `maxPosts` (default 20), `maxDurationSeconds` (default 120s),
- *   or when encountering already-seen posts.
- * - Pauses a few randomized seconds between scrolls and waits for content to load.
+ * - Does NOT stop early on already-seen posts so every pass refreshes engagement numbers
+ *   (enabling accurate growth tracking) AND scrolls all the way down to `maxPostAgeDays` (default 30d).
+ * - Requires 5 consecutive posts older than `maxPostAgeDays` (resetting whenever a newer post appears)
+ *   so pinned or suggested old posts near the top never abort the scan prematurely.
+ * - Patiently waits 2–4s per scroll and allows 5 stalled scrolls while checking scrollHeight growth
+ *   so Facebook's lazy-loaded feed batches have plenty of time to arrive.
  */
 export async function runAutoScrollGroupScan(
   command: AutoScanCommand,
@@ -58,7 +73,6 @@ export async function runAutoScrollGroupScan(
 ): Promise<AutoScrollScanResult> {
   const startedAt = Date.now();
   const maxDurationMs = command.maxDurationSeconds * 1000;
-  const seenSet = new Set(command.seenPostIds);
   const collected = new Map<string, CapturedPost>();
 
   let lastGroupKey: string | null = null;
@@ -68,11 +82,22 @@ export async function runAutoScrollGroupScan(
   let lastStopReason: string | null = null;
   let maxArticlesSeen = 0;
   let healthyCount = 0;
-  let consecutiveNoGrowth = 0;
+  let consecutiveStalls = 0;
+  let lastScrollHeight = 0;
   let stoppedBy: AutoScrollScanResult['stoppedBy'] = 'feed_exhausted';
 
-  // Wait briefly for initial feed render after tab load
-  await sleep(800);
+  // Wait patiently for Facebook Comet SPA to render initial feed articles before scanning
+  const waitDeadline = Date.now() + INITIAL_FEED_WAIT_MAX_MS;
+  while (Date.now() < waitDeadline) {
+    const hasArticles =
+      document.querySelectorAll('[role="article"], [aria-posinset], [data-ad-preview="message"]')
+        .length > 0;
+    if (hasArticles || isPrivateOrJoinRequiredGroup(document)) {
+      break;
+    }
+    await sleep(INITIAL_FEED_POLL_MS);
+  }
+  await sleep(600);
 
   while (true) {
     await hydrateLinks();
@@ -85,7 +110,7 @@ export async function runAutoScrollGroupScan(
     lastStopReason = parsed.stopReason;
     maxArticlesSeen = Math.max(maxArticlesSeen, parsed.totalArticlesSeen);
 
-    // Hard Stop Rule (Section 5.3): immediately abort on blocked or logged-out login prompt
+    // Hard Stop Rule: immediately abort on blocked or logged-out login prompt
     if (parsed.sessionState === 'blocked' || parsed.sessionState === 'logged_out') {
       stoppedBy = 'stop_rule';
       break;
@@ -93,36 +118,43 @@ export async function runAutoScrollGroupScan(
 
     const prevSize = collected.size;
     const nowMs = Date.now();
-    let seenHitsThisPass = 0;
-    let oldAgeHitsThisPass = 0;
+    let consecutiveOldPosts = 0;
+
+    // If 0 posts were parsed and Facebook displays a private/join-required wall,
+    // flag as private_group so Admin knows to join the group.
+    if (
+      collected.size === 0 &&
+      parsed.capturedPosts.length === 0 &&
+      isPrivateOrJoinRequiredGroup(document)
+    ) {
+      stoppedBy = 'private_group';
+      break;
+    }
 
     for (const post of parsed.capturedPosts) {
       if (isPostOlderThanCutoff(post.postedAt, command.maxPostAgeDays, nowMs)) {
-        oldAgeHitsThisPass += 1;
+        consecutiveOldPosts += 1;
         continue;
       }
-      if (seenSet.has(post.fbPostId)) {
-        seenHitsThisPass += 1;
-        continue;
-      }
-      if (!collected.has(post.fbPostId) && collected.size < command.maxPosts) {
+      // Reset consecutive old-post counter whenever a post within maxPostAgeDays appears
+      // so pinned or recommended older posts near the top never stop scanning prematurely.
+      consecutiveOldPosts = 0;
+
+      // Always keep the latest parsed snapshot (including refreshed reactions/comments/shares)
+      if (collected.has(post.fbPostId)) {
+        collected.set(post.fbPostId, post);
+      } else if (collected.size < command.maxPosts) {
         collected.set(post.fbPostId, post);
       }
     }
 
-    // Check stop conditions (Section 5.2 + configurable 1-2 week post age window)
     if (collected.size >= command.maxPosts) {
       stoppedBy = 'max_posts';
       break;
     }
 
-    if (oldAgeHitsThisPass >= OLD_POST_AGE_STOP_COUNT) {
+    if (consecutiveOldPosts >= CONSECUTIVE_OLD_POSTS_STOP) {
       stoppedBy = 'max_post_age';
-      break;
-    }
-
-    if (seenHitsThisPass >= ALREADY_SEEN_STOP_COUNT) {
-      stoppedBy = 'already_seen';
       break;
     }
 
@@ -131,22 +163,27 @@ export async function runAutoScrollGroupScan(
       break;
     }
 
-    if (collected.size === prevSize) {
-      consecutiveNoGrowth += 1;
-      if (consecutiveNoGrowth >= STALL_SCROLL_LIMIT) {
+    const currentScrollHeight = document.documentElement?.scrollHeight ?? document.body?.scrollHeight ?? 0;
+    const grewPosts = collected.size > prevSize;
+    const grewHeight = currentScrollHeight > lastScrollHeight + 80;
+    lastScrollHeight = Math.max(lastScrollHeight, currentScrollHeight);
+
+    if (!grewPosts && !grewHeight) {
+      consecutiveStalls += 1;
+      if (consecutiveStalls >= STALL_SCROLL_LIMIT) {
         stoppedBy = 'feed_exhausted';
         break;
       }
-    } else {
-      consecutiveNoGrowth = 0;
+    } else if (grewPosts) {
+      consecutiveStalls = 0;
     }
 
-    // Scroll gently by ~75% of viewport height and wait a few randomized seconds
-    const scrollDelta = Math.round(window.innerHeight * 0.75);
+    // Scroll decisively down (~1.15x viewport) and wait 2-4s for Facebook's next feed batch to load
+    const scrollDelta = Math.max(700, Math.round(window.innerHeight * 1.15));
     window.scrollBy({ top: scrollDelta, behavior: 'smooth' });
 
-    const minMs = command.scrollPauseMinSeconds * 1000;
-    const maxMs = Math.max(minMs, command.scrollPauseMaxSeconds * 1000);
+    const minMs = Math.max(2000, command.scrollPauseMinSeconds * 1000);
+    const maxMs = Math.max(minMs + 500, command.scrollPauseMaxSeconds * 1000);
     const pauseMs = minMs + Math.round(Math.random() * (maxMs - minMs));
     await sleep(pauseMs);
   }

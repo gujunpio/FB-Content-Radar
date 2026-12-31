@@ -649,13 +649,17 @@ export function GroupsPage() {
                 <th scope="col" className="p-3.5 font-bold">
                   {VI.groups.cols.tier}
                 </th>
-                <th scope="col" className="p-3.5 font-bold">
+                <th scope="col" className="whitespace-nowrap p-3.5 font-bold">
                   {VI.groups.cols.status}
                 </th>
-                <th scope="col" className="p-3.5 font-bold">
+                <th scope="col" className="whitespace-nowrap p-3.5 font-bold">
                   {VI.groups.cols.lastScanned}
                 </th>
-                <th scope="col" className="p-3.5 font-bold">
+                <th
+                  scope="col"
+                  title="Số lần quét liên tiếp không đọc được bài"
+                  className="whitespace-nowrap p-3.5 font-bold"
+                >
                   {VI.groups.cols.health}
                 </th>
                 <th scope="col" className="p-3.5 font-bold">
@@ -695,6 +699,11 @@ export function GroupsPage() {
                       <div className="mt-0.5 max-w-xs truncate font-normal text-[12px] text-meta-steel">
                         {group.fbUrl}
                       </div>
+                      {group.isPrivate && (
+                        <p className="mt-1 text-[11px] font-bold text-meta-attention">
+                          Nhóm không công khai — bấm tên nhóm để đăng ký thành viên
+                        </p>
+                      )}
                     </th>
                     <td data-label={VI.groups.cols.tags} className="p-3.5">
                       <div className="flex flex-wrap gap-1">
@@ -711,22 +720,36 @@ export function GroupsPage() {
                     <td data-label={VI.groups.cols.tier} className="p-3.5 font-bold text-meta-ink-deep">
                       {group.tier}
                     </td>
-                    <td data-label={VI.groups.cols.status} className="p-3.5">
-                      <span
-                        className={
-                          group.active
-                            ? 'rounded-[100px] bg-meta-success px-2.5 py-1 text-[12px] font-bold text-meta-canvas'
-                            : 'rounded-[100px] bg-meta-surface-soft px-2.5 py-1 text-[12px] font-bold text-meta-steel'
-                        }
-                      >
-                        {group.active ? VI.groups.statuses.active : VI.groups.statuses.paused}
-                      </span>
+                    <td data-label={VI.groups.cols.status} className="whitespace-nowrap p-3.5">
+                      {group.isPrivate ? (
+                        <span className="inline-flex items-center whitespace-nowrap rounded-[100px] bg-meta-warning px-3 py-1 text-[12px] font-bold text-meta-ink-deep">
+                          Cần tham gia
+                        </span>
+                      ) : (
+                        <span
+                          className={
+                            group.active
+                              ? 'inline-flex items-center whitespace-nowrap rounded-[100px] bg-meta-success px-3 py-1 text-[12px] font-bold text-meta-canvas'
+                              : 'inline-flex items-center whitespace-nowrap rounded-[100px] bg-meta-surface-soft px-3 py-1 text-[12px] font-bold text-meta-steel'
+                          }
+                        >
+                          {group.active ? VI.groups.statuses.active : VI.groups.statuses.paused}
+                        </span>
+                      )}
                     </td>
-                    <td data-label={VI.groups.cols.lastScanned} className="p-3.5 text-meta-charcoal">
+                    <td data-label={VI.groups.cols.lastScanned} className="whitespace-nowrap p-3.5 text-meta-charcoal">
                       {group.lastScannedAt ? formatVnDateTime(group.lastScannedAt) : VI.groups.neverScanned}
                     </td>
-                    <td data-label={VI.groups.cols.health} className="p-3.5 text-meta-charcoal">
-                      Lỗi: {group.failCount} · TV: {Math.round(group.medianEngagement)}
+                    <td
+                      data-label={VI.groups.cols.health}
+                      title="Số lần quét liên tiếp không đọc được bài"
+                      className="whitespace-nowrap p-3.5 text-meta-charcoal"
+                    >
+                      {group.failCount === 0 ? (
+                        <span className="font-semibold text-meta-success">Bình thường</span>
+                      ) : (
+                        <span className="font-bold text-meta-critical">Lỗi: {group.failCount}</span>
+                      )}
                     </td>
                     <td data-label={VI.groups.cols.actions} className="p-3.5">
                       <div className="flex flex-wrap gap-1.5">

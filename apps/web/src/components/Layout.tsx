@@ -50,6 +50,9 @@ export function Layout({ user, collector, onLogout, children }: LayoutProps) {
               <NavLink to="/" end className={navLinkClass}>
                 {VI.nav.explore}
               </NavLink>
+              <NavLink to="/tv" className={navLinkClass}>
+                {VI.nav.tvWall}
+              </NavLink>
               {user && (
                 <NavLink to="/groups" className={navLinkClass}>
                   {VI.nav.groups}
@@ -58,11 +61,6 @@ export function Layout({ user, collector, onLogout, children }: LayoutProps) {
               {user?.role === 'admin' && (
                 <NavLink to="/settings" className={navLinkClass}>
                   {VI.nav.settings}
-                </NavLink>
-              )}
-              {user && (
-                <NavLink to="/tv" className={navLinkClass}>
-                  {VI.nav.tvWall}
                 </NavLink>
               )}
             </nav>

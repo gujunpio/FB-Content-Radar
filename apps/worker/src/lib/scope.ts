@@ -29,8 +29,10 @@ export interface ScopeProgressInfo {
   etaSeconds: number;
   avgSecondsPerGroup: number;
   maxPostAgeDays: number;
+  postsInScanWindow: number;
   currentGroupId: string | null;
   currentGroupName: string | null;
+  currentGroupPostsCount: number;
   collectorStatus: string;
   groups: ScopedGroupSummary[];
 }
@@ -83,7 +85,7 @@ export async function resolveScopeAndProgress(
     5,
     Math.round(collectorRow?.avg_seconds_per_group ?? DEFAULT_AVG_SECONDS_PER_GROUP),
   );
-  const maxPostAgeDays = collectorRow?.max_post_age_days ?? 14;
+  const maxPostAgeDays = collectorRow?.max_post_age_days ?? 30;
   const currentGroupId = collectorRow?.current_group_id ?? null;
   const currentGroupName = collectorRow?.current_group_name ?? null;
   const collectorStatus = collectorRow?.status ?? 'idle';
@@ -214,6 +216,65 @@ export async function resolveScopeAndProgress(
     scanned: g.last_scanned_at !== null,
   }));
 
+  // Count collected posts within maxPostAgeDays in the active scope and in the currently scanning group
+  const scanWindowCutoffIso = new Date(
+    Date.now() - maxPostAgeDays * 86_400_000,
+  ).toISOString();
+
+  let postsInScanWindow = 0;
+  if (effectiveScope.mode === 'list' && effectiveScope.listId) {
+    const row = await db
+      .prepare(
+        `SELECT COUNT(*) AS c
+         FROM posts p
+         INNER JOIN group_list_members m ON m.group_id = p.group_id
+         WHERE p.hidden = 0
+           AND m.list_id = ?
+           AND COALESCE(p.posted_at, p.first_seen_at) >= ?`,
+      )
+      .bind(effectiveScope.listId, scanWindowCutoffIso)
+      .first<{ c: number }>();
+    postsInScanWindow = Number(row?.c ?? 0);
+  } else if (effectiveScope.mode === 'group' && effectiveScope.groupId) {
+    const row = await db
+      .prepare(
+        `SELECT COUNT(*) AS c
+         FROM posts p
+         WHERE p.hidden = 0
+           AND p.group_id = ?
+           AND COALESCE(p.posted_at, p.first_seen_at) >= ?`,
+      )
+      .bind(effectiveScope.groupId, scanWindowCutoffIso)
+      .first<{ c: number }>();
+    postsInScanWindow = Number(row?.c ?? 0);
+  } else {
+    const row = await db
+      .prepare(
+        `SELECT COUNT(*) AS c
+         FROM posts p
+         WHERE p.hidden = 0
+           AND COALESCE(p.posted_at, p.first_seen_at) >= ?`,
+      )
+      .bind(scanWindowCutoffIso)
+      .first<{ c: number }>();
+    postsInScanWindow = Number(row?.c ?? 0);
+  }
+
+  let currentGroupPostsCount = 0;
+  if (currentGroupId) {
+    const row = await db
+      .prepare(
+        `SELECT COUNT(*) AS c
+         FROM posts
+         WHERE hidden = 0
+           AND group_id = ?
+           AND COALESCE(posted_at, first_seen_at) >= ?`,
+      )
+      .bind(currentGroupId, scanWindowCutoffIso)
+      .first<{ c: number }>();
+    currentGroupPostsCount = Number(row?.c ?? 0);
+  }
+
   return {
     scope: effectiveScope,
     groupIds: groupRows.map((g) => g.id),
@@ -232,8 +293,10 @@ export async function resolveScopeAndProgress(
       etaSeconds,
       avgSecondsPerGroup,
       maxPostAgeDays,
+      postsInScanWindow,
       currentGroupId,
       currentGroupName,
+      currentGroupPostsCount,
       collectorStatus,
       groups,
     },

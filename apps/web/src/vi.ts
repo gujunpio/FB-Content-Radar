@@ -69,9 +69,9 @@ export const VI = {
     allTags: 'Tất cả thẻ',
     sortLabel: 'Sắp xếp',
     sorts: {
-      hot: 'Độ nóng (Hot Score)',
+      hot: 'Tổng tương tác cao nhất',
+      growth: 'Tăng trưởng nhanh nhất',
       newest: 'Mới nhất',
-      engagement: 'Tương tác cao nhất',
     },
     showHidden: 'Hiện bài đã ẩn',
     loading: 'Đang tải danh sách bài viết...',
@@ -79,7 +79,7 @@ export const VI = {
     repostBadge: (count: number) => `Đăng lại ở ${count} nhóm`,
     pinnedBadge: 'Đã ghim',
     hiddenBadge: 'Đã ẩn',
-    hotScore: 'Điểm nóng',
+    hotScore: 'Tổng tương tác',
     metrics: {
       reactions: 'Cảm xúc',
       comments: 'Bình luận',
@@ -129,7 +129,7 @@ export const VI = {
       tier: 'Tier',
       status: 'Trạng thái',
       lastScanned: 'Quét gần nhất',
-      health: 'Lỗi / Trung vị',
+      health: 'Tình trạng quét',
       actions: 'Thao tác',
     },
     tiers: {

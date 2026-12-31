@@ -126,19 +126,19 @@ dialog::backdrop {
 }
 
 .tv-spotlight-body {
-  font-size: clamp(28px, 1.7vw, 52px);
-  line-height: 1.44;
-  letter-spacing: -0.2px;
+  font-size: clamp(16px, 1.65vw, 38px);
+  line-height: 1.42;
+  letter-spacing: -0.16px;
 }
 
 .tv-rank-title {
-  font-size: clamp(14px, 0.95vw, 24px);
-  line-height: 1.28;
-  letter-spacing: -0.14px;
+  font-size: clamp(11px, 1.0vw, 18px);
+  line-height: 1.25;
+  letter-spacing: -0.12px;
 }
 
 .tv-meta-text {
-  font-size: clamp(13px, 0.85vw, 20px);
+  font-size: clamp(11px, 0.85vw, 16px);
 }
 
 /* Smooth vertical marquee loop for TV bottom-right monitored groups window */
@@ -156,5 +156,13 @@ dialog::backdrop {
 }
 
 .tv-group-marquee:hover {
+  animation-play-state: paused;
+}
+
+.tv-posts-marquee {
+  animation: tvGroupMarquee var(--posts-marquee-duration, 48s) linear infinite;
+}
+
+.tv-posts-marquee:hover {
   animation-play-state: paused;
 }

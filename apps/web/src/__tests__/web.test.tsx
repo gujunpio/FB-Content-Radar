@@ -89,7 +89,7 @@ describe('TvWallPage stability, keyboard shortcuts, and author-name hiding', () 
     const mockFeed = {
       window: '7d',
       windowDays: 7,
-      topLimit: 20,
+      topLimit: 30,
       intervalSeconds: 20,
       updatedAt: '2026-12-30T05:00:00.000Z',
       collector: null,
@@ -148,7 +148,9 @@ describe('TvWallPage stability, keyboard shortcuts, and author-name hiding', () 
           reactions: 120,
           comments: 45,
           shares: 10,
-          hotScore: 18.4,
+          hotScore: 175,
+          totalEngagement: 175,
+          engagementGrowth: 25,
           firstSeenAt: '2026-12-30T03:00:00.000Z',
           lastSeenAt: '2026-12-30T04:00:00.000Z',
           pinned: false,
@@ -182,15 +184,16 @@ describe('TvWallPage stability, keyboard shortcuts, and author-name hiding', () 
       ],
     };
 
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(
-        new Response(JSON.stringify(mockFeed), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      ),
-    );
+    const fetchSpy = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const limitMatch = url.match(/limit=(\d+)/);
+      const effectiveLimit = limitMatch ? Number(limitMatch[1]) : mockFeed.topLimit;
+      return new Response(JSON.stringify({ ...mockFeed, topLimit: effectiveLimit }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchSpy);
 
     const container = document.createElement('div');
     document.body.appendChild(container);
@@ -202,21 +205,29 @@ describe('TvWallPage stability, keyboard shortcuts, and author-name hiding', () 
       await Promise.resolve();
     });
 
+    // Initial request omits limit/window so server Settings (topLimit: 30) automatically apply
+    expect(String(fetchSpy.mock.calls[0]?.[0])).not.toContain('limit=');
+    expect(container.textContent).toContain('TOP 30 NỔI BẬT');
     expect(container.textContent).toContain('Bài viết nổi bật số 1');
+    expect(container.textContent).toContain('175');
+    expect(container.textContent).toContain('▲ +25');
     expect(container.textContent).toContain('Xuất hiện ở 2 nhóm');
     expect(container.textContent).toContain('Nhóm Hải Dương');
     expect(container.textContent).toContain('Danh sách mới nạp — đang quét dữ liệu');
     expect(container.textContent).toContain('Top 20');
     expect(container.textContent).toContain('Top 30');
     expect(container.textContent).toContain('Top 50');
-    expect(container.querySelector('aside[aria-label="Nhóm đang theo dõi"]')?.textContent).toContain(
-      'Hội Công Nhân Goertek',
-    );
+
+    const tickerEl = container.querySelector('aside[aria-label="Nhóm đang theo dõi"]');
+    expect(tickerEl?.textContent).toContain('Hội Công Nhân Goertek');
+    expect(tickerEl?.textContent).toContain('Đang quét');
+    expect(tickerEl?.textContent).not.toContain('L1'); // Cryptic Lxx scan count labels removed
+
     expect(container.querySelector('svg')).toBeNull(); // QR code removed per user request
     expect(container.querySelector('[data-tv-theme]')?.getAttribute('data-tv-theme')).toBe('dark');
     expect(requestSpy).toHaveBeenCalledWith('screen');
 
-    // Clicking Top 50 updates localStorage
+    // Clicking Top 50 fetches with limit=50 and updates heading
     const top50Btn = Array.from(container.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === 'Top 50',
     );
@@ -224,8 +235,10 @@ describe('TvWallPage stability, keyboard shortcuts, and author-name hiding', () 
     await act(async () => {
       top50Btn?.click();
       await Promise.resolve();
+      await Promise.resolve();
     });
-    expect(window.localStorage.getItem('gtr_tv_top_limit')).toBe('50');
+    expect(container.textContent).toContain('TOP 50 NỔI BẬT');
+    expect(fetchSpy.mock.calls.some((c) => String(c[0]).includes('limit=50'))).toBe(true);
 
     // T key toggles between dark and light TV themes and persists to localStorage
     await act(async () => {

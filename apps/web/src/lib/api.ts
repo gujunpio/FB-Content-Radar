@@ -34,6 +34,8 @@ export interface GroupItem {
   nextScanAt: string | null;
   failCount: number;
   medianEngagement: number;
+  lastScanError?: string | null;
+  isPrivate?: boolean;
 }
 
 export interface GroupListItem {
@@ -78,8 +80,10 @@ export interface ScopeProgressInfo {
   etaSeconds: number;
   avgSecondsPerGroup: number;
   maxPostAgeDays: number;
+  postsInScanWindow?: number;
   currentGroupId: string | null;
   currentGroupName: string | null;
+  currentGroupPostsCount?: number;
   collectorStatus: string;
   groups: ScopedGroupSummary[];
 }
@@ -100,6 +104,8 @@ export interface RankedPostItem {
   comments: number | null;
   shares: number | null;
   hotScore: number;
+  totalEngagement?: number;
+  engagementGrowth?: number;
   firstSeenAt: string;
   lastSeenAt: string;
   pinned: boolean;
@@ -377,14 +383,15 @@ export const api = {
     apiFetch<{ ok: boolean }>(`/api/tokens/${id}`, { method: 'DELETE' }),
 
   getTvFeed: (
-    tvToken: string,
+    tvToken?: string,
     options?: { limit?: TvTopLimit; window?: FeedWindow; signal?: AbortSignal },
   ) => {
     const qs = new URLSearchParams();
-    qs.set('token', tvToken);
+    if (tvToken) qs.set('token', tvToken);
     if (options?.limit) qs.set('limit', String(options.limit));
     if (options?.window) qs.set('window', options.window);
-    return apiFetch<TvFeedResponse>(`/api/tv/feed?${qs.toString()}`, {
+    const queryStr = qs.toString();
+    return apiFetch<TvFeedResponse>(queryStr ? `/api/tv/feed?${queryStr}` : '/api/tv/feed', {
       credentials: 'omit',
       signal: options?.signal,
     });

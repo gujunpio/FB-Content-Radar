@@ -9,7 +9,13 @@ import {
   type TvTopLimit,
 } from '@group-trend-radar/shared';
 import { Hono } from 'hono';
-import { getSessionUser, requireApiToken, requireUser, type AppEnv } from '../lib/auth.js';
+import {
+  extractTokenFromRequest,
+  getSessionUser,
+  requireUser,
+  verifyApiToken,
+  type AppEnv,
+} from '../lib/auth.js';
 import { resolveScopeAndProgress } from '../lib/scope.js';
 import { getSettingJson } from '../lib/settings.js';
 
@@ -18,6 +24,7 @@ interface RankedPostRow {
   fb_post_id: string;
   group_id: string;
   group_name: string;
+  group_fb_url?: string;
   group_tags: string;
   url: string;
   author_name: string | null;
@@ -29,6 +36,8 @@ interface RankedPostRow {
   comments: number | null;
   shares: number | null;
   hot_score: number;
+  prev_total_engagement?: number | null;
+  engagement_growth?: number;
   first_seen_at: string;
   last_seen_at: string;
   pinned: number;
@@ -57,6 +66,8 @@ export interface SerializedRankedPost {
   comments: number | null;
   shares: number | null;
   hotScore: number;
+  totalEngagement: number;
+  engagementGrowth: number;
   firstSeenAt: string;
   lastSeenAt: string;
   pinned: boolean;
@@ -125,6 +136,11 @@ function collapseAndCapRankedPosts(
 
     const repostGroupCount = row.text_hash ? (groupsByTextHash.get(row.text_hash)?.size ?? 1) : 1;
 
+    const totalEngagement =
+      Math.max(0, row.reactions ?? 0) +
+      Math.max(0, row.comments ?? 0) +
+      Math.max(0, row.shares ?? 0);
+
     out.push({
       id: row.id,
       fbPostId: row.fb_post_id,
@@ -140,7 +156,9 @@ function collapseAndCapRankedPosts(
       reactions: row.reactions,
       comments: row.comments,
       shares: row.shares,
-      hotScore: row.hot_score,
+      hotScore: totalEngagement,
+      totalEngagement,
+      engagementGrowth: Number(row.engagement_growth ?? 0),
       firstSeenAt: row.first_seen_at,
       lastSeenAt: row.last_seen_at,
       pinned: row.pinned === 1,
@@ -151,6 +169,20 @@ function collapseAndCapRankedPosts(
   }
 
   return out;
+}
+
+/**
+ * Normalize Vietnamese text for accent-insensitive and case-insensitive search.
+ * Solves SQLite LIKE's ASCII-only case folding (where 'Ả' != 'ả' and 'Đ' != 'đ').
+ */
+function normalizeSearchVi(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 const D1_MAX_IN_PARAMS = 50;
@@ -218,20 +250,28 @@ export function createPostAndFeedRoutes(): Hono<AppEnv> {
   });
 
   /**
-   * GET /api/tv/feed (TV token required)
+   * GET /api/tv/feed (Public read-only TV feed; optional ?token= validated if supplied)
    * Respects active_scope (all / saved group list / single group), supports Top 10/20/30/50
    * and 24h/3d/7d/14d/30d windows, hides author names, and returns live scan progress & group list.
    */
-  app.get('/tv/feed', requireApiToken('tv'), async (c) => {
+  app.get('/tv/feed', async (c) => {
+    const providedToken = extractTokenFromRequest(c, true);
+    if (providedToken) {
+      const verified = await verifyApiToken(c.env.DB, providedToken, 'tv');
+      if (!verified) {
+        return c.json({ error: 'Invalid or revoked tv token' }, 401);
+      }
+    }
+
     const tvSettings = await getSettingJson<{
       window?: string;
       intervalSeconds?: number;
       topLimit?: number;
     }>(c.env.DB, 'tv');
 
-    const requestedWindow = c.req.query('window') ?? tvSettings?.window ?? '7d';
+    const requestedWindow = c.req.query('window') ?? tvSettings?.window ?? '30d';
     const windowParsed = FeedWindowSchema.safeParse(requestedWindow);
-    const windowKey: FeedWindow = windowParsed.success ? windowParsed.data : '7d';
+    const windowKey: FeedWindow = windowParsed.success ? windowParsed.data : '30d';
 
     const requestedLimitRaw = Number.parseInt(
       c.req.query('limit') ?? String(tvSettings?.topLimit ?? 20),
@@ -275,7 +315,7 @@ export function createPostAndFeedRoutes(): Hono<AppEnv> {
        WHERE p.hidden = 0
          AND COALESCE(p.posted_at, p.first_seen_at) >= ?
          ${scopeWhere}
-       ORDER BY p.pinned DESC, p.hot_score DESC, p.first_seen_at DESC
+       ORDER BY p.pinned DESC, (COALESCE(p.reactions, 0) + COALESCE(p.comments, 0) + COALESCE(p.shares, 0)) DESC, COALESCE(p.posted_at, p.first_seen_at) DESC
        LIMIT 250`,
     )
       .bind(...bindings)
@@ -380,29 +420,41 @@ export function createPostAndFeedRoutes(): Hono<AppEnv> {
       conditions.push('g.tags LIKE ?');
       bindings.push(`%"${tag}"%`);
     }
-    if (q) {
-      conditions.push('(p.text LIKE ? OR g.name LIKE ?)');
-      bindings.push(`%${q}%`, `%${q}%`);
-    }
 
-    let orderBy = 'p.pinned DESC, p.hot_score DESC, p.first_seen_at DESC';
+    let orderBy =
+      'p.pinned DESC, (COALESCE(p.reactions, 0) + COALESCE(p.comments, 0) + COALESCE(p.shares, 0)) DESC, COALESCE(p.posted_at, p.first_seen_at) DESC';
     if (sort === 'newest') {
       orderBy = 'COALESCE(p.posted_at, p.first_seen_at) DESC';
-    } else if (sort === 'engagement') {
-      orderBy = '(COALESCE(p.reactions,0) + 3*COALESCE(p.comments,0) + 5*COALESCE(p.shares,0)) DESC';
+    } else if (sort === 'growth') {
+      orderBy =
+        'p.pinned DESC, p.engagement_growth DESC, (COALESCE(p.reactions, 0) + COALESCE(p.comments, 0) + COALESCE(p.shares, 0)) DESC';
     }
 
-    const { results } = await c.env.DB.prepare(
-      `SELECT p.*, g.name AS group_name, g.tags AS group_tags
+    const sqlLimit = q ? 500 : 200;
+    const { results: rawResults } = await c.env.DB.prepare(
+      `SELECT p.*, g.name AS group_name, g.fb_url AS group_fb_url, g.tags AS group_tags
        FROM posts p
        INNER JOIN groups g ON g.id = p.group_id
        ${extraJoin}
        WHERE ${conditions.join(' AND ')}
        ORDER BY ${orderBy}
-       LIMIT 200`,
+       LIMIT ${sqlLimit}`,
     )
       .bind(...bindings)
       .all<RankedPostRow>();
+
+    // Accent- and case-insensitive Vietnamese search across scraped group names, post text, author, and URL
+    const normalizedQ = q ? normalizeSearchVi(q) : '';
+    const queryTerms = normalizedQ ? normalizedQ.split(' ').filter(Boolean) : [];
+    const results =
+      queryTerms.length === 0
+        ? rawResults
+        : rawResults.filter((row) => {
+            const haystack = normalizeSearchVi(
+              `${row.group_name} ${row.text} ${row.author_name ?? ''} ${row.group_fb_url ?? ''}`,
+            );
+            return queryTerms.every((term) => haystack.includes(term));
+          });
 
     const distinctGroupCount = new Set(results.map((r) => r.group_id)).size;
     const collapsed = collapseAndCapRankedPosts(results, new Map(), {

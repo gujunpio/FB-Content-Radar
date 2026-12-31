@@ -313,12 +313,14 @@ async function runAutoSchedulerTick(): Promise<void> {
         type: 'AUTO_SCAN_GROUP',
         scanId,
         groupId: nextGroup.id,
-        maxPosts: config.maxPostsPerGroup,
-        maxDurationSeconds: config.maxGroupDurationSeconds,
+        // Always scan deeply up to maxPostAgeDays (internal safety caps only) and re-read existing posts
+        // so engagement growth between consecutive scans is always captured accurately.
+        maxPosts: 500,
+        maxDurationSeconds: 600,
         maxPostAgeDays: config.maxPostAgeDays,
-        scrollPauseMinSeconds: config.scrollPauseMinSeconds,
-        scrollPauseMaxSeconds: config.scrollPauseMaxSeconds,
-        seenPostIds: runtime.seenPostIdsByGroup[nextGroup.id] ?? [],
+        scrollPauseMinSeconds: Math.max(2, config.scrollPauseMinSeconds),
+        scrollPauseMaxSeconds: Math.max(4, config.scrollPauseMaxSeconds),
+        seenPostIds: [],
       })) as AutoScrollScanResult;
     }
   } catch (error) {

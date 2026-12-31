@@ -34,47 +34,90 @@ function makePngChunk(type, data) {
 }
 
 /**
- * Generate a crisp RGBA radar icon PNG at exact width x height pixels.
+ * Evaluate whether normalized coordinate (nx, ny) in [-1, 1] lies inside the crisp geometric "G" glyph.
+ */
+function isInsideGlyphG(nx, ny) {
+  const r = Math.hypot(nx, ny);
+  const outerR = 0.56;
+  const innerR = 0.34;
+
+  // Angle in degrees where 0 = right (+x), -90 = top (-y), +90 = bottom (+y), 180 = left (-x)
+  const deg = (Math.atan2(ny, nx) * 180) / Math.PI;
+
+  // Main C-ring: open gap on upper-right between -36 deg and +6 deg
+  const inRing = r <= outerR && r >= innerR && !(deg > -36 && deg < 6);
+
+  // Horizontal crossbar of "G": centered near ny = 0..0.18 from nx = 0.02 to outerR
+  const inCrossbar = nx >= 0.02 && nx <= outerR && ny >= -0.02 && ny <= 0.16;
+
+  // Lower-right vertical stem closing the "G" cleanly
+  const inStem = nx >= 0.34 && nx <= outerR && ny >= 0.04 && ny <= 0.36;
+
+  return inRing || inCrossbar || inStem;
+}
+
+/**
+ * Generate a crisp 4x4 supersampled Meta Blue (#0064e0) circle icon with bold white "G"
+ * matching the Web SPA header and browser favicon.
  */
 function createRadarIconPng(size) {
   const raw = Buffer.alloc((size * 4 + 1) * size);
-  const cx = (size - 1) / 2;
-  const cy = (size - 1) / 2;
-  const maxR = size * 0.46;
+  const half = size / 2;
+  const radius = size * 0.47;
+  const sub = 4; // 4x4 supersampling for smooth anti-aliased edges
 
   for (let y = 0; y < size; y += 1) {
     const rowStart = y * (size * 4 + 1);
     raw[rowStart] = 0; // filter type: None
     for (let x = 0; x < size; x += 1) {
-      const dx = x - cx;
-      const dy = y - cy;
-      const dist = Math.hypot(dx, dy);
-      const px = rowStart + 1 + x * 4;
+      let rAcc = 0;
+      let gAcc = 0;
+      let bAcc = 0;
+      let aAcc = 0;
 
-      if (dist > maxR) {
-        // Transparent background outside badge circle
+      for (let sy = 0; sy < sub; sy += 1) {
+        for (let sx = 0; sx < sub; sx += 1) {
+          const pxPos = x + (sx + 0.5) / sub;
+          const pyPos = y + (sy + 0.5) / sub;
+          const dx = pxPos - half;
+          const dy = pyPos - half;
+          const dist = Math.hypot(dx, dy);
+
+          if (dist <= radius) {
+            const nx = dx / radius;
+            const ny = dy / radius;
+            if (isInsideGlyphG(nx, ny)) {
+              // Pure white "G"
+              rAcc += 255;
+              gAcc += 255;
+              bAcc += 255;
+              aAcc += 255;
+            } else {
+              // Meta Primary Blue #0064e0
+              rAcc += 0;
+              gAcc += 100;
+              bAcc += 224;
+              aAcc += 255;
+            }
+          }
+        }
+      }
+
+      const samples = sub * sub;
+      const px = rowStart + 1 + x * 4;
+      const alpha = Math.round(aAcc / samples);
+      if (alpha === 0) {
         raw[px] = 0;
         raw[px + 1] = 0;
         raw[px + 2] = 0;
         raw[px + 3] = 0;
       } else {
-        // Deep slate circle with emerald radar rings and center dot
-        const ring1 = Math.abs(dist - maxR * 0.82) < Math.max(1, size * 0.06);
-        const ring2 = Math.abs(dist - maxR * 0.48) < Math.max(0.9, size * 0.05);
-        const centerDot = dist <= Math.max(1.5, size * 0.14);
-        const sweep = dx >= 0 && dy <= 0 && Math.abs(dx + dy) < Math.max(1.2, size * 0.08);
-
-        if (centerDot || ring1 || ring2 || sweep) {
-          raw[px] = 16; // #10b981 emerald
-          raw[px + 1] = 185;
-          raw[px + 2] = 129;
-          raw[px + 3] = 255;
-        } else {
-          raw[px] = 15; // #0f172a slate-900
-          raw[px + 1] = 23;
-          raw[px + 2] = 42;
-          raw[px + 3] = 255;
-        }
+        // Premultiplied -> straight alpha
+        const cover = aAcc / 255;
+        raw[px] = Math.min(255, Math.round(rAcc / cover));
+        raw[px + 1] = Math.min(255, Math.round(gAcc / cover));
+        raw[px + 2] = Math.min(255, Math.round(bAcc / cover));
+        raw[px + 3] = alpha;
       }
     }
   }
