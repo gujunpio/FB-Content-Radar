@@ -55,11 +55,14 @@ export function createCollectorRoutes(options?: { imageFetcher?: ImageFetcher })
   /**
    * GET /api/collector/next
    * Returns the next due active group for scanning (ordered by next_scan_at ASC NULLS FIRST).
+   * When ?continuous=1 is passed (full-speed continuous mode), if no group is strictly due by Tier,
+   * falls back to the active group scanned longest ago (round-robin continuous loop).
    */
   app.get('/collector/next', async (c) => {
     const nowIso = new Date().toISOString();
+    const continuous = c.req.query('continuous') === '1' || c.req.query('continuous') === 'true';
 
-    const nextGroup = await c.env.DB.prepare(
+    let nextGroup = await c.env.DB.prepare(
       `SELECT id, fb_url, name, tags, tier, last_scanned_at, next_scan_at, fail_count
        FROM groups
        WHERE active = 1
@@ -89,6 +92,27 @@ export function createCollectorRoutes(options?: { imageFetcher?: ImageFetcher })
     )
       .bind(nowIso)
       .first<{ count: number }>();
+
+    if (!nextGroup && continuous) {
+      // Round-robin fallback: pick the active group scanned longest ago
+      nextGroup = await c.env.DB.prepare(
+        `SELECT id, fb_url, name, tags, tier, last_scanned_at, next_scan_at, fail_count
+         FROM groups
+         WHERE active = 1
+           AND status = 'active'
+         ORDER BY (last_scanned_at IS NOT NULL) ASC, last_scanned_at ASC
+         LIMIT 1`,
+      ).first<{
+        id: string;
+        fb_url: string;
+        name: string;
+        tags: string;
+        tier: GroupTier;
+        last_scanned_at: string | null;
+        next_scan_at: string | null;
+        fail_count: number;
+      }>();
+    }
 
     if (!nextGroup) {
       return c.json({ group: null, dueCount: 0 });
@@ -395,19 +419,46 @@ export function createCollectorRoutes(options?: { imageFetcher?: ImageFetcher })
     if (!existingScan) {
       const scanInsert = await c.env.DB.prepare(
         `INSERT INTO scan_runs (id, group_id, status, started_at, finished_at, posts_count, parse_health, error)
-         VALUES (?, ?, 'completed', ?, ?, ?, ?, NULL)`,
+         VALUES (?, ?, 'completed', ?, ?, ?, ?, ?)`,
       )
-        .bind(batch.scanId, group.id, nowIso, nowIso, batch.posts.length, batch.parseHealth)
+        .bind(
+          batch.scanId,
+          group.id,
+          nowIso,
+          nowIso,
+          batch.posts.length,
+          batch.parseHealth,
+          batch.posts.length === 0 ? (batch.emptyReason ?? 'empty_feed') : null,
+        )
         .run();
       d1RowsWritten += scanInsert.meta?.rows_written ?? 0;
 
       const intervalHours = TIER_INTERVAL_HOURS[group.tier] ?? TIER_INTERVAL_HOURS.B;
       const nextScanIso = new Date(now.getTime() + intervalHours * 3_600_000).toISOString();
 
+      // Treat already_seen / max_post_age empty scans as healthy (fail_count = 0),
+      // while genuinely empty/private/failed scans increment fail_count AND still advance next_scan_at
+      // so the collector queue never gets stuck repeating one broken group.
+      const isBenignEmpty =
+        batch.emptyReason === 'already_seen' || batch.emptyReason === 'max_post_age';
+      const shouldIncrementFail = batch.posts.length === 0 && !isBenignEmpty;
+
+      // Auto-upgrade fallback group names (numeric IDs or share-XXXX) when real Facebook title is available
+      const isFallbackName =
+        /^\d+$/.test(group.name.trim()) ||
+        /^share-/i.test(group.name.trim()) ||
+        group.fb_url.toLowerCase().includes(`/groups/${group.name.trim().toLowerCase()}/`);
+      const nextGroupName =
+        batch.groupName && batch.groupName.trim() && isFallbackName
+          ? batch.groupName.trim()
+          : group.name;
+
       const groupUpdate = await c.env.DB.prepare(
-        'UPDATE groups SET last_scanned_at = ?, next_scan_at = ?, fail_count = 0 WHERE id = ?',
+        shouldIncrementFail
+          ? 'UPDATE groups SET name = ?, last_scanned_at = ?, next_scan_at = ?, fail_count = fail_count + 1 WHERE id = ?'
+          : 'UPDATE groups SET name = ?, last_scanned_at = ?, next_scan_at = ?, fail_count = 0 WHERE id = ?',
       )
-        .bind(nowIso, nextScanIso, group.id)
+        .bind(nextGroupName, nowIso, nextScanIso, group.id)
         .run();
       d1RowsWritten += groupUpdate.meta?.rows_written ?? 0;
     } else if (hasMutations) {

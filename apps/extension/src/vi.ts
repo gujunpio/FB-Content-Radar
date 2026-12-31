@@ -21,9 +21,13 @@ export const VI = {
       stopped: 'ĐÃ DỪNG AN TOÀN',
       error: 'Có lỗi',
     },
-    todayProgress: (done: number, cap: number) =>
-      cap === 0 ? `Hôm nay: ${done} nhóm (không giới hạn)` : `Hôm nay: ${done}/${cap} nhóm`,
-    sessionProgress: (done: number, limit: number) => `Phiên hiện tại: ${done}/${limit}`,
+    todayProgress: (done: number, cap: number, continuous: boolean) =>
+      continuous || cap === 0
+        ? `Hôm nay: ${done} nhóm (chạy liên tục · không giới hạn)`
+        : `Hôm nay: ${done}/${cap} nhóm`,
+    sessionProgress: (done: number, limit: number, continuous: boolean) =>
+      continuous ? 'Không nghỉ giữa phiên (hết công suất)' : `Phiên hiện tại: ${done}/${limit}`,
+    continuousToggleLabel: 'Chạy liên tục không dừng (mặc định · tắt nghỉ giữa phiên & khung giờ)',
     queuePending: (count: number) => `Hàng đợi gửi lên máy chủ: ${count} gói`,
     breakUntil: (timeStr: string) => `Đang nghỉ giữa phiên đến ${timeStr}`,
     manualResume: 'Tiếp tục thủ công',
@@ -38,10 +42,10 @@ export const VI = {
     workerUrlPlaceholder: 'https://group-trend-radar.<subdomain>.workers.dev',
     ingestTokenLabel: 'Ingest Token (tạo trong trang Cài đặt web)',
     activeHoursLabel: 'Khung giờ hoạt động (giờ VN)',
-    dailyCapLabel: 'Giới hạn nhóm/ngày (mặc định: 10, nhập 0 = không giới hạn)',
-    sessionLimitLabel: 'Số nhóm mỗi phiên trước khi nghỉ',
-    breakMinLabel: 'Nghỉ tối thiểu (phút)',
-    breakMaxLabel: 'Nghỉ tối đa (phút)',
+    dailyCapLabel: 'Giới hạn nhóm/ngày (khi tắt chạy liên tục; 0 = không giới hạn)',
+    sessionLimitLabel: 'Số nhóm mỗi phiên trước khi nghỉ (khi bật nghỉ)',
+    breakMinLabel: 'Nghỉ tối thiểu (phút, khi bật nghỉ)',
+    breakMaxLabel: 'Nghỉ tối đa (phút, khi bật nghỉ)',
     maxPostsLabel: 'Tối đa bài/nhóm',
     maxDurationLabel: 'Thời gian tối đa/nhóm (giây)',
     maxPostAgeDaysLabel: 'Chỉ quét bài trong vòng (ngày, 1–30)',

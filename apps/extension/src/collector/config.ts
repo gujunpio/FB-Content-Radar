@@ -5,23 +5,27 @@ export const COLLECTOR_CONFIG_STORAGE_KEY = 'gtr_collector_config_v1';
 export const COLLECTOR_RUNTIME_STORAGE_KEY = 'gtr_collector_runtime_v1';
 
 /**
- * Editable auto-mode defaults (Section 5.2 — defaults, not a safety guarantee).
+ * Editable auto-mode settings.
+ * Default is Continuous Full-Speed (`continuousMode: true`, `dailyCap: 0`, fast scroll cadence),
+ * while break/pacing controls remain available whenever needed in the future.
  */
 export const CollectorConfigSchema = z.object({
   mode: CollectorModeSchema.default('assist'),
   workerBaseUrl: z.string().max(300).default(''),
   ingestToken: z.string().max(300).default(''),
+  /** When true (default), runs non-stop 24/7 with no daily cap and no session breaks */
+  continuousMode: z.boolean().default(true),
   activeStartHour: z.number().int().min(0).max(23).default(8),
   activeEndHour: z.number().int().min(1).max(24).default(22),
-  sessionGroupLimit: z.number().int().min(1).max(10).default(5),
-  breakMinMinutes: z.number().int().min(10).max(120).default(30),
-  breakMaxMinutes: z.number().int().min(15).max(180).default(60),
-  dailyCap: z.number().int().min(0).max(10000).default(10),
-  maxPostsPerGroup: z.number().int().min(5).max(40).default(20),
-  maxGroupDurationSeconds: z.number().int().min(30).max(300).default(120),
+  sessionGroupLimit: z.number().int().min(1).max(50).default(5),
+  breakMinMinutes: z.number().int().min(0).max(120).default(30),
+  breakMaxMinutes: z.number().int().min(0).max(180).default(60),
+  dailyCap: z.number().int().min(0).max(10000).default(0),
+  maxPostsPerGroup: z.number().int().min(5).max(50).default(20),
+  maxGroupDurationSeconds: z.number().int().min(15).max(300).default(90),
   maxPostAgeDays: z.number().int().min(1).max(30).default(14),
-  scrollPauseMinSeconds: z.number().int().min(2).max(15).default(3),
-  scrollPauseMaxSeconds: z.number().int().min(3).max(20).default(6),
+  scrollPauseMinSeconds: z.number().int().min(1).max(15).default(1),
+  scrollPauseMaxSeconds: z.number().int().min(1).max(20).default(2),
 });
 export type CollectorConfig = z.infer<typeof CollectorConfigSchema>;
 
@@ -39,7 +43,7 @@ export type ActiveScan = z.infer<typeof ActiveScanSchema>;
 
 /**
  * Persisted scheduler state stored in chrome.storage.local so it survives
- * MV3 service worker suspension and full browser restarts (Section 5.3 & 5.4).
+ * MV3 service worker suspension and full browser restarts.
  */
 export const CollectorRuntimeStateSchema = z.object({
   status: CollectorStatusSchema.default('idle'),

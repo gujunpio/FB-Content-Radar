@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { QrCodeSvg } from '../components/QrCodeSvg.js';
 import { api, type RankedPostItem } from '../lib/api.js';
 import { formatMetric, formatRelativeAgeVi, formatVnTime } from '../lib/format.js';
 import { VI } from '../vi.js';
 
 const TV_TOKEN_STORAGE_KEY = 'gtr_tv_token';
+const TV_THEME_STORAGE_KEY = 'gtr_tv_theme';
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes (Section 10)
 const PIXEL_SHIFT_INTERVAL_MS = 2 * 60 * 1000; // subtle burn-in protection every 2 minutes
 const DAILY_RELOAD_MS = 24 * 60 * 60 * 1000; // daily reload (Section 10)
@@ -18,6 +18,8 @@ const PIXEL_SHIFTS: ReadonlyArray<[number, number]> = [
   [-2, -2],
   [0, -2],
 ];
+
+type TvTheme = 'dark' | 'light';
 
 function getInitialTvToken(): string {
   const params = new URLSearchParams(window.location.search);
@@ -37,8 +39,31 @@ function getInitialTvToken(): string {
   }
 }
 
+function getInitialTvTheme(): TvTheme {
+  const params = new URLSearchParams(window.location.search);
+  const fromUrl = params.get('theme')?.trim().toLowerCase();
+  if (fromUrl === 'light' || fromUrl === 'dark') {
+    try {
+      window.localStorage.setItem(TV_THEME_STORAGE_KEY, fromUrl);
+    } catch {
+      // ignore
+    }
+    return fromUrl;
+  }
+  try {
+    const saved = window.localStorage.getItem(TV_THEME_STORAGE_KEY);
+    if (saved === 'light' || saved === 'dark') {
+      return saved;
+    }
+  } catch {
+    // ignore
+  }
+  return 'dark';
+}
+
 export function TvWallPage() {
   const [tvToken, setTvToken] = useState<string>(() => getInitialTvToken());
+  const [theme, setTheme] = useState<TvTheme>(() => getInitialTvTheme());
   const [tokenInput, setTokenInput] = useState('');
   const [posts, setPosts] = useState<RankedPostItem[]>([]);
   const [intervalSeconds, setIntervalSeconds] = useState(20);
@@ -54,6 +79,19 @@ export function TvWallPage() {
 
   const top10 = posts.slice(0, 10);
   const currentPost = top10[activeIndex] ?? top10[0] ?? null;
+  const isDark = theme === 'dark';
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next: TvTheme = prev === 'dark' ? 'light' : 'dark';
+      try {
+        window.localStorage.setItem(TV_THEME_STORAGE_KEY, next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     activePostIdRef.current = currentPost?.fbPostId ?? null;
@@ -162,12 +200,15 @@ export function TvWallPage() {
       } else if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
         toggleFullscreen();
+      } else if (e.key === 't' || e.key === 'T') {
+        e.preventDefault();
+        toggleTheme();
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [navigate, toggleFullscreen]);
+  }, [navigate, toggleFullscreen, toggleTheme]);
 
   useEffect(() => {
     let sentinel: WakeLockSentinel | null = null;
@@ -224,25 +265,48 @@ export function TvWallPage() {
     setTvToken(trimmed);
   };
 
+  const rootThemeClass = isDark ? 'tv-wall-dark' : 'tv-wall-light';
+
   if (!tvToken) {
     return (
-      <main className="tv-wall-root flex items-center justify-center p-8">
+      <main className={`tv-wall-root ${rootThemeClass} flex items-center justify-center p-8`}>
         <form
           onSubmit={handleSaveToken}
-          className="w-full max-w-lg space-y-5 rounded-[32px] border border-meta-charcoal bg-meta-ink p-8"
+          className={`w-full max-w-lg space-y-5 rounded-[32px] border p-8 ${
+            isDark
+              ? 'border-meta-charcoal bg-meta-ink text-meta-canvas'
+              : 'border-meta-hairline-soft bg-meta-canvas text-meta-ink'
+          }`}
         >
-          <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-meta-primary text-xl font-bold text-white">
-              G
-            </span>
-            <div>
-              <h1 className="text-[24px] font-medium text-meta-canvas">{VI.tv.tokenTitle}</h1>
-              <p className="text-[12px] text-meta-stone">{VI.brand}</p>
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-meta-primary text-xl font-bold text-white">
+                G
+              </span>
+              <div>
+                <h1 className="text-[24px] font-medium">{VI.tv.tokenTitle}</h1>
+                <p className={`text-[12px] ${isDark ? 'text-meta-stone' : 'text-meta-steel'}`}>
+                  {VI.brand}
+                </p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className={`min-h-9 rounded-[100px] border px-3.5 py-1 text-[12px] font-bold cursor-pointer ${
+                isDark
+                  ? 'border-meta-charcoal bg-meta-ink-deep text-meta-canvas'
+                  : 'border-meta-hairline bg-meta-surface-soft text-meta-ink'
+              }`}
+            >
+              {isDark ? VI.tv.switchToLight : VI.tv.switchToDark}
+            </button>
           </div>
-          <p className="text-[14px] text-meta-hairline">{VI.tv.tokenPrompt}</p>
+          <p className={`text-[14px] ${isDark ? 'text-meta-hairline' : 'text-meta-charcoal'}`}>
+            {VI.tv.tokenPrompt}
+          </p>
           <div>
-            <label htmlFor="tv-token-input" className="block text-[14px] font-bold text-meta-canvas">
+            <label htmlFor="tv-token-input" className="block text-[14px] font-bold">
               {VI.tv.tokenLabel}
             </label>
             <input
@@ -251,7 +315,11 @@ export function TvWallPage() {
               required
               value={tokenInput}
               onChange={(e) => setTokenInput(e.target.value)}
-              className="mt-2 h-11 w-full rounded-[8px] border border-meta-charcoal bg-meta-ink-deep px-4 text-[16px] text-meta-canvas"
+              className={`mt-2 h-11 w-full rounded-[8px] border px-4 text-[16px] ${
+                isDark
+                  ? 'border-meta-charcoal bg-meta-ink-deep text-meta-canvas'
+                  : 'border-meta-hairline bg-meta-canvas text-meta-ink'
+              }`}
             />
           </div>
           <button
@@ -269,11 +337,18 @@ export function TvWallPage() {
 
   return (
     <div
-      className="tv-wall-root flex flex-col"
+      data-tv-theme={theme}
+      className={`tv-wall-root ${rootThemeClass} flex flex-col`}
       style={{ transform: `translate3d(${shiftX}px, ${shiftY}px, 0)` }}
     >
-      {/* Top Meta Dark Promo Header */}
-      <header className="flex shrink-0 items-center justify-between border-b border-meta-charcoal/70 bg-meta-ink px-6 py-3">
+      {/* Top Bar */}
+      <header
+        className={`flex shrink-0 items-center justify-between border-b px-6 py-3 ${
+          isDark
+            ? 'border-meta-charcoal/70 bg-meta-ink'
+            : 'border-meta-hairline-soft bg-meta-canvas'
+        }`}
+      >
         <div className="flex min-w-0 items-center gap-3">
           <span
             aria-hidden="true"
@@ -281,7 +356,11 @@ export function TvWallPage() {
           >
             G
           </span>
-          <span className="truncate text-[20px] font-bold tracking-[-0.2px] text-meta-canvas">
+          <span
+            className={`truncate text-[20px] font-bold tracking-[-0.2px] ${
+              isDark ? 'text-meta-canvas' : 'text-meta-ink-deep'
+            }`}
+          >
             {VI.brand}
           </span>
           <span
@@ -303,30 +382,61 @@ export function TvWallPage() {
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-4 tv-meta-text text-meta-stone">
+        <div
+          className={`flex shrink-0 items-center gap-3 tv-meta-text ${
+            isDark ? 'text-meta-stone' : 'text-meta-steel'
+          }`}
+        >
           <span>{VI.tv.lastUpdated(lastUpdated ? formatVnTime(lastUpdated) : '--:--')}</span>
           <button
             type="button"
+            onClick={toggleTheme}
+            className={`min-h-9 rounded-[100px] border px-4 py-1.5 text-[13px] font-bold tracking-[-0.14px] transition-colors cursor-pointer ${
+              isDark
+                ? 'border-meta-charcoal bg-meta-ink-deep text-meta-canvas hover:border-meta-primary-soft'
+                : 'border-meta-hairline bg-meta-surface-soft text-meta-ink-deep hover:border-meta-ink-deep'
+            }`}
+          >
+            {isDark ? VI.tv.switchToLight : VI.tv.switchToDark}
+          </button>
+          <button
+            type="button"
             onClick={toggleFullscreen}
-            className="min-h-9 rounded-[100px] border border-meta-charcoal bg-meta-ink-deep px-4 py-1.5 text-[14px] font-bold tracking-[-0.14px] text-meta-canvas hover:border-meta-primary-soft hover:bg-meta-primary transition-colors cursor-pointer"
+            className={`min-h-9 rounded-[100px] border px-4 py-1.5 text-[13px] font-bold tracking-[-0.14px] transition-colors cursor-pointer ${
+              isDark
+                ? 'border-meta-charcoal bg-meta-ink-deep text-meta-canvas hover:border-meta-primary-soft hover:bg-meta-primary'
+                : 'border-meta-ink-deep bg-meta-ink-deep text-meta-canvas hover:bg-meta-charcoal'
+            }`}
           >
             {VI.tv.fullscreen}
           </button>
         </div>
       </header>
 
-      {/* Main 16:9 split: Left 1/3 Top 10 (strictly clipped), Right 2/3 Meta Spotlight Card */}
+      {/* Main 16:9 split: Left 1/3 Top 10, Right 2/3 Spotlight (No QR) */}
       <main className="grid min-h-0 flex-1 grid-cols-12 overflow-hidden">
         {/* Left 1/3 (4 cols): Top 10 */}
         <aside
           aria-label={VI.tv.top10Heading}
-          className="col-span-4 flex min-h-0 min-w-0 flex-col overflow-hidden border-r border-meta-charcoal/70 bg-meta-ink-deep p-4"
+          className={`col-span-4 flex min-h-0 min-w-0 flex-col overflow-hidden border-r p-4 ${
+            isDark
+              ? 'border-meta-charcoal/70 bg-meta-ink-deep'
+              : 'border-meta-hairline-soft bg-meta-surface-soft'
+          }`}
         >
           <div className="mb-3 flex shrink-0 items-center justify-between px-1">
-            <h1 className="text-[12px] font-bold tracking-widest text-meta-stone uppercase">
+            <h1
+              className={`text-[12px] font-bold tracking-widest uppercase ${
+                isDark ? 'text-meta-stone' : 'text-meta-steel'
+              }`}
+            >
               {VI.tv.top10Heading}
             </h1>
-            <span className="text-[12px] font-bold text-meta-stone">
+            <span
+              className={`text-[12px] font-bold ${
+                isDark ? 'text-meta-stone' : 'text-meta-steel'
+              }`}
+            >
               {top10.length > 0 ? `${activeIndex + 1} / ${top10.length}` : '0 / 0'}
             </span>
           </div>
@@ -345,15 +455,21 @@ export function TvWallPage() {
                     }}
                     className={`flex h-full w-full min-w-0 items-center gap-3 overflow-hidden rounded-[16px] border px-3 py-1.5 text-left transition-colors cursor-pointer ${
                       isActive
-                        ? 'border-meta-primary-soft bg-meta-primary/25'
-                        : 'border-meta-charcoal/50 bg-meta-ink hover:border-meta-steel'
+                        ? isDark
+                          ? 'border-meta-primary-soft bg-meta-primary/25'
+                          : 'border-meta-primary bg-meta-primary-soft/12'
+                        : isDark
+                          ? 'border-meta-charcoal/50 bg-meta-ink hover:border-meta-steel'
+                          : 'border-meta-hairline-soft bg-meta-canvas hover:border-meta-hairline'
                     }`}
                   >
                     <span
                       className={`flex h-7 w-8 shrink-0 items-center justify-center rounded-[100px] text-[12px] font-bold ${
                         isActive
                           ? 'bg-meta-primary text-meta-canvas'
-                          : 'bg-meta-charcoal/70 text-meta-hairline'
+                          : isDark
+                            ? 'bg-meta-charcoal/70 text-meta-hairline'
+                            : 'bg-meta-surface-soft text-meta-charcoal'
                       }`}
                     >
                       #{idx + 1}
@@ -363,26 +479,48 @@ export function TvWallPage() {
                       <img
                         src={post.images[0]}
                         alt=""
-                        className="h-11 w-11 shrink-0 rounded-[8px] bg-meta-ink-deep object-cover"
+                        className={`h-11 w-11 shrink-0 rounded-[8px] object-cover ${
+                          isDark ? 'bg-meta-ink-deep' : 'bg-meta-surface-soft'
+                        }`}
                       />
                     ) : (
                       <div
                         aria-hidden="true"
-                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] bg-meta-charcoal/60 text-[12px] font-bold text-meta-stone"
+                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] text-[12px] font-bold ${
+                          isDark
+                            ? 'bg-meta-charcoal/60 text-meta-stone'
+                            : 'bg-meta-surface-soft text-meta-steel'
+                        }`}
                       >
                         {post.type === 'video' ? '▶' : 'Aa'}
                       </div>
                     )}
 
                     <div className="min-w-0 flex-1 overflow-hidden">
-                      <p className="truncate font-bold text-meta-canvas tv-rank-title">
+                      <p
+                        className={`truncate font-bold tv-rank-title ${
+                          isDark ? 'text-meta-canvas' : 'text-meta-ink-deep'
+                        }`}
+                      >
                         {post.text.trim() || post.groupName}
                       </p>
-                      <div className="mt-0.5 flex min-w-0 items-center justify-between gap-2 text-[12px] text-meta-stone">
-                        <span className="min-w-0 truncate font-semibold text-meta-primary-soft">
+                      <div
+                        className={`mt-0.5 flex min-w-0 items-center justify-between gap-2 text-[12px] ${
+                          isDark ? 'text-meta-stone' : 'text-meta-steel'
+                        }`}
+                      >
+                        <span
+                          className={`min-w-0 truncate font-semibold ${
+                            isDark ? 'text-meta-primary-soft' : 'text-meta-primary'
+                          }`}
+                        >
                           {post.groupName}
                         </span>
-                        <span className="shrink-0 font-mono text-[11px] text-meta-hairline">
+                        <span
+                          className={`shrink-0 font-mono text-[11px] ${
+                            isDark ? 'text-meta-hairline' : 'text-meta-charcoal'
+                          }`}
+                        >
                           👍 {formatMetric(post.reactions)} · 💬 {formatMetric(post.comments)}
                         </span>
                       </div>
@@ -392,7 +530,9 @@ export function TvWallPage() {
                       className={`shrink-0 rounded-[100px] px-2.5 py-0.5 font-mono text-[11px] font-bold ${
                         isActive
                           ? 'bg-meta-warning text-meta-ink-deep'
-                          : 'bg-meta-charcoal/80 text-meta-warning'
+                          : isDark
+                            ? 'bg-meta-charcoal/80 text-meta-warning'
+                            : 'bg-meta-surface-soft text-meta-primary'
                       }`}
                     >
                       {post.hotScore.toFixed(1)}
@@ -404,26 +544,54 @@ export function TvWallPage() {
           </ol>
         </aside>
 
-        {/* Right 2/3 (8 cols): Meta rounded-[32px] Spotlight Card */}
-        <section className="col-span-8 flex min-h-0 min-w-0 flex-col justify-between overflow-hidden bg-meta-ink-deep p-6">
+        {/* Right 2/3 (8 cols): Full-height Spotlight Card (QR removed for clean reading) */}
+        <section
+          className={`col-span-8 flex min-h-0 min-w-0 flex-col justify-between overflow-hidden p-6 ${
+            isDark ? 'bg-meta-ink-deep' : 'bg-meta-surface-soft'
+          }`}
+        >
           {!currentPost ? (
-            <div className="flex flex-1 items-center justify-center rounded-[32px] border border-meta-charcoal/70 bg-meta-ink p-8">
-              <p className="tv-spotlight-body text-meta-stone">{VI.tv.empty}</p>
+            <div
+              className={`flex flex-1 items-center justify-center rounded-[32px] border p-8 ${
+                isDark
+                  ? 'border-meta-charcoal/70 bg-meta-ink text-meta-stone'
+                  : 'border-meta-hairline-soft bg-meta-canvas text-meta-steel'
+              }`}
+            >
+              <p className="tv-spotlight-body">{VI.tv.empty}</p>
             </div>
           ) : (
             <>
-              <article className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[32px] border border-meta-charcoal/70 bg-meta-ink p-7">
+              <article
+                className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[32px] border p-7 ${
+                  isDark
+                    ? 'border-meta-charcoal/70 bg-meta-ink'
+                    : 'border-meta-hairline-soft bg-meta-canvas'
+                }`}
+              >
                 {/* Post Header (Author names intentionally hidden per spec) */}
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-4 border-b border-meta-charcoal/70 pb-4">
+                <div
+                  className={`flex shrink-0 flex-wrap items-center justify-between gap-4 border-b pb-4 ${
+                    isDark ? 'border-meta-charcoal/70' : 'border-meta-hairline-soft'
+                  }`}
+                >
                   <div className="flex min-w-0 items-center gap-3.5">
                     <span className="flex h-12 min-w-12 shrink-0 items-center justify-center rounded-[100px] bg-meta-primary px-4 text-[22px] font-bold text-meta-canvas">
                       #{activeIndex + 1}
                     </span>
                     <div className="min-w-0">
-                      <h2 className="truncate text-[24px] font-medium text-meta-canvas xl:text-[30px]">
+                      <h2
+                        className={`truncate text-[24px] font-medium xl:text-[30px] ${
+                          isDark ? 'text-meta-canvas' : 'text-meta-ink-deep'
+                        }`}
+                      >
                         {currentPost.groupName}
                       </h2>
-                      <p className="tv-meta-text mt-0.5 text-meta-stone">
+                      <p
+                        className={`tv-meta-text mt-0.5 ${
+                          isDark ? 'text-meta-stone' : 'text-meta-steel'
+                        }`}
+                      >
                         {formatRelativeAgeVi(currentPost.postedAt ?? currentPost.firstSeenAt)}
                         {currentPost.repostGroupCount > 1
                           ? ` · ${VI.tv.repostCount(currentPost.repostGroupCount)}`
@@ -432,27 +600,53 @@ export function TvWallPage() {
                     </div>
                   </div>
 
-                  {/* Pill engagement metrics */}
-                  <div className="flex shrink-0 items-center gap-2.5 text-[20px] font-bold text-meta-canvas">
-                    <span className="inline-flex items-center gap-2 rounded-[100px] bg-meta-ink-deep border border-meta-charcoal px-4 py-2">
+                  {/* Pill engagement metrics + Hot Score badge */}
+                  <div className="flex shrink-0 flex-wrap items-center gap-2.5 text-[20px] font-bold">
+                    <span className="inline-flex items-center gap-1.5 rounded-[100px] bg-meta-warning px-4 py-2 text-meta-ink-deep">
+                      <span>🔥</span>
+                      <span>{currentPost.hotScore.toFixed(1)}</span>
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-2 rounded-[100px] border px-4 py-2 ${
+                        isDark
+                          ? 'border-meta-charcoal bg-meta-ink-deep text-meta-canvas'
+                          : 'border-meta-hairline-soft bg-meta-surface-soft text-meta-ink-deep'
+                      }`}
+                    >
                       <span>👍</span>
                       <span>{formatMetric(currentPost.reactions)}</span>
                     </span>
-                    <span className="inline-flex items-center gap-2 rounded-[100px] bg-meta-ink-deep border border-meta-charcoal px-4 py-2">
+                    <span
+                      className={`inline-flex items-center gap-2 rounded-[100px] border px-4 py-2 ${
+                        isDark
+                          ? 'border-meta-charcoal bg-meta-ink-deep text-meta-canvas'
+                          : 'border-meta-hairline-soft bg-meta-surface-soft text-meta-ink-deep'
+                      }`}
+                    >
                       <span>💬</span>
                       <span>{formatMetric(currentPost.comments)}</span>
                     </span>
-                    <span className="inline-flex items-center gap-2 rounded-[100px] bg-meta-ink-deep border border-meta-charcoal px-4 py-2">
+                    <span
+                      className={`inline-flex items-center gap-2 rounded-[100px] border px-4 py-2 ${
+                        isDark
+                          ? 'border-meta-charcoal bg-meta-ink-deep text-meta-canvas'
+                          : 'border-meta-hairline-soft bg-meta-surface-soft text-meta-ink-deep'
+                      }`}
+                    >
                       <span>↗</span>
                       <span>{formatMetric(currentPost.shares)}</span>
                     </span>
                   </div>
                 </div>
 
-                {/* Spotlight Content: Photography-first rounded-[24px] frame + >=28px Vietnamese body */}
-                <div className="grid min-h-0 min-w-0 flex-1 grid-cols-12 gap-6 overflow-hidden pt-5">
+                {/* Spotlight Content: Photography-first frame + >=28px Vietnamese body */}
+                <div className="grid min-h-0 min-w-0 flex-1 grid-cols-12 gap-6 overflow-hidden pt-6">
                   {currentPost.images.length > 0 && (
-                    <div className="col-span-5 flex min-h-0 min-w-0 items-center justify-center overflow-hidden rounded-[24px] bg-meta-ink-deep p-3">
+                    <div
+                      className={`col-span-5 flex min-h-0 min-w-0 items-center justify-center overflow-hidden rounded-[24px] p-3 ${
+                        isDark ? 'bg-meta-ink-deep' : 'bg-meta-surface-soft'
+                      }`}
+                    >
                       <img
                         src={currentPost.images[0]}
                         alt={currentPost.groupName}
@@ -464,34 +658,38 @@ export function TvWallPage() {
                   <div
                     className={`${
                       currentPost.images.length > 0 ? 'col-span-7' : 'col-span-12'
-                    } flex min-h-0 min-w-0 flex-col justify-center overflow-hidden rounded-[24px] bg-meta-ink-deep/60 px-6 py-5`}
+                    } flex min-h-0 min-w-0 flex-col justify-center overflow-hidden rounded-[24px] px-7 py-6 ${
+                      isDark ? 'bg-meta-ink-deep/60' : 'bg-meta-surface-soft'
+                    }`}
                   >
-                    <p className="tv-spotlight-body line-clamp-7 break-words whitespace-pre-wrap font-normal text-meta-canvas">
+                    <p
+                      className={`tv-spotlight-body line-clamp-8 break-words whitespace-pre-wrap font-normal ${
+                        isDark ? 'text-meta-canvas' : 'text-meta-ink-deep'
+                      }`}
+                    >
                       {currentPost.text.trim() || VI.explore.drawer.noText}
                     </p>
                   </div>
                 </div>
               </article>
 
-              {/* Compact Bottom Strip: Hints + QR Card + Meta Cobalt Progress Bar */}
-              <footer className="mt-4 shrink-0 space-y-3">
+              {/* Minimal Bottom Strip: Keyboard Hints + Meta Cobalt Progress Bar (No QR) */}
+              <footer className="mt-4 shrink-0 space-y-2.5">
                 <div className="flex items-center justify-between gap-4">
-                  <p className="tv-meta-text truncate text-meta-stone">
+                  <p
+                    className={`tv-meta-text truncate ${
+                      isDark ? 'text-meta-stone' : 'text-meta-steel'
+                    }`}
+                  >
                     {VI.tv.controlsHint}
                   </p>
-                  <div className="flex shrink-0 items-center gap-4 rounded-[24px] border border-meta-charcoal/70 bg-meta-ink px-5 py-2.5">
-                    <div className="text-right">
-                      <p className="text-[16px] font-bold text-meta-canvas">{VI.tv.scanQr}</p>
-                      <p className="mt-0.5 inline-block rounded-[100px] bg-meta-warning px-2.5 py-0.5 text-[12px] font-bold text-meta-ink-deep">
-                        Điểm nóng: {currentPost.hotScore.toFixed(1)}
-                      </p>
-                    </div>
-                    <QrCodeSvg
-                      value={currentPost.url}
-                      label={VI.tv.scanQr}
-                      className="h-20 w-20 shrink-0 overflow-hidden rounded-[16px] bg-meta-canvas p-1.5"
-                    />
-                  </div>
+                  <span
+                    className={`shrink-0 text-[13px] font-bold ${
+                      isDark ? 'text-meta-stone' : 'text-meta-steel'
+                    }`}
+                  >
+                    {activeIndex + 1} / {top10.length}
+                  </span>
                 </div>
 
                 <div
@@ -499,7 +697,9 @@ export function TvWallPage() {
                   aria-valuenow={Math.round(progressPct)}
                   aria-valuemin={0}
                   aria-valuemax={100}
-                  className="h-1.5 w-full overflow-hidden rounded-[100px] bg-meta-charcoal"
+                  className={`h-1.5 w-full overflow-hidden rounded-[100px] ${
+                    isDark ? 'bg-meta-charcoal' : 'bg-meta-hairline-soft'
+                  }`}
                 >
                   <div
                     className="h-full rounded-[100px] bg-meta-primary transition-[width] duration-200 ease-linear"

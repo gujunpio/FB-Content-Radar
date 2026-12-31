@@ -29,12 +29,26 @@ export function computeBackoffMs(attempts: number): number {
 export function chunkPostsIntoIngestBatches(params: {
   scanId: string;
   groupId: string;
+  groupName?: string | null;
+  emptyReason?: string | null;
   parseHealth: number;
   posts: readonly IngestPost[];
 }): IngestBatch[] {
-  const { scanId, groupId, parseHealth, posts } = params;
+  const { scanId, groupId, groupName, emptyReason, parseHealth, posts } = params;
   if (posts.length === 0) {
-    return [];
+    if (!emptyReason) {
+      return [];
+    }
+    return [
+      IngestBatchSchema.parse({
+        scanId,
+        groupId,
+        groupName: groupName ?? null,
+        emptyReason,
+        parseHealth,
+        posts: [],
+      }),
+    ];
   }
 
   const batches: IngestBatch[] = [];
@@ -44,6 +58,7 @@ export function chunkPostsIntoIngestBatches(params: {
       IngestBatchSchema.parse({
         scanId,
         groupId,
+        groupName: groupName ?? null,
         parseHealth,
         posts: slice,
       }),

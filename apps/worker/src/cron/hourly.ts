@@ -193,26 +193,37 @@ export async function runHourlyMaintenance(
 
   if (expiredPosts.results.length > 0) {
     const expiredIds = expiredPosts.results.map((r) => r.id);
-    const placeholders = expiredIds.map(() => '?').join(',');
+    const CHUNK_SIZE = 50; // Stay safely under Cloudflare D1's 100 bound-parameter limit
+    const allR2Keys: string[] = [];
 
-    const expiredImages = await db
-      .prepare(`SELECT r2_key FROM post_images WHERE post_id IN (${placeholders})`)
-      .bind(...expiredIds)
-      .all<{ r2_key: string }>();
-    d1RowsRead += expiredImages.meta?.rows_read ?? 0;
+    for (let i = 0; i < expiredIds.length; i += CHUNK_SIZE) {
+      const chunk = expiredIds.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(',');
 
-    const r2Keys = expiredImages.results.map((r) => r.r2_key);
-    if (r2Keys.length > 0) {
-      // R2 delete accepts array of keys (up to 1,000 per call)
-      await bucket.delete(r2Keys);
-      imagesDeleted = r2Keys.length;
+      const expiredImages = await db
+        .prepare(`SELECT r2_key FROM post_images WHERE post_id IN (${placeholders})`)
+        .bind(...chunk)
+        .all<{ r2_key: string }>();
+      d1RowsRead += expiredImages.meta?.rows_read ?? 0;
+
+      for (const img of expiredImages.results) {
+        allR2Keys.push(img.r2_key);
+      }
+
+      const deletePostsRes = await db
+        .prepare(`DELETE FROM posts WHERE id IN (${placeholders})`)
+        .bind(...chunk)
+        .run();
+      d1RowsWritten += deletePostsRes.meta?.rows_written ?? 0;
     }
 
-    const deletePostsRes = await db
-      .prepare(`DELETE FROM posts WHERE id IN (${placeholders})`)
-      .bind(...expiredIds)
-      .run();
-    d1RowsWritten += deletePostsRes.meta?.rows_written ?? 0;
+    if (allR2Keys.length > 0) {
+      for (let i = 0; i < allR2Keys.length; i += 500) {
+        await bucket.delete(allR2Keys.slice(i, i + 500));
+      }
+      imagesDeleted = allR2Keys.length;
+    }
+
     postsDeleted = expiredIds.length;
   }
 

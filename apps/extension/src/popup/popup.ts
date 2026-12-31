@@ -92,6 +92,7 @@ function initStaticLabels(): void {
   byId<HTMLElement>('mode-heading').textContent = VI.modeSection.heading;
   byId<HTMLElement>('mode-assist-label').textContent = VI.modeSection.assist;
   byId<HTMLElement>('mode-auto-label').textContent = VI.modeSection.auto;
+  byId<HTMLElement>('continuous-mode-label').textContent = VI.modeSection.continuousToggleLabel;
   byId<HTMLButtonElement>('btn-upload-now').textContent = VI.modeSection.uploadNow;
   byId<HTMLButtonElement>('btn-manual-stop').textContent = VI.modeSection.manualStop;
 
@@ -165,6 +166,7 @@ function renderGroupRow(group: GroupFeasibilityReport): HTMLTableRowElement {
 function populateSettingsForm(cfg: CollectorConfig): void {
   byId<HTMLInputElement>('mode-assist').checked = cfg.mode === 'assist';
   byId<HTMLInputElement>('mode-auto').checked = cfg.mode === 'auto';
+  byId<HTMLInputElement>('continuous-mode-toggle').checked = cfg.continuousMode;
   byId<HTMLInputElement>('inp-worker-url').value = cfg.workerBaseUrl;
   byId<HTMLInputElement>('inp-ingest-token').value = cfg.ingestToken;
   byId<HTMLInputElement>('inp-daily-cap').value = String(cfg.dailyCap);
@@ -199,16 +201,25 @@ function renderState(state: StateResponse): void {
         : 'pill-ok';
 
   byId<HTMLParagraphElement>('runtime-metrics').textContent = [
-    VI.modeSection.todayProgress(runtime.groupsScannedToday, state.collectorConfig.dailyCap),
+    VI.modeSection.todayProgress(
+      runtime.groupsScannedToday,
+      state.collectorConfig.dailyCap,
+      state.collectorConfig.continuousMode,
+    ),
     VI.modeSection.sessionProgress(
       runtime.groupsInCurrentSession,
       state.collectorConfig.sessionGroupLimit,
+      state.collectorConfig.continuousMode,
     ),
     VI.modeSection.queuePending(state.uploadQueueCount),
   ].join(' · ');
 
   const breakEl = byId<HTMLParagraphElement>('runtime-break');
-  if (runtime.breakUntil && Date.parse(runtime.breakUntil) > Date.now()) {
+  if (
+    !state.collectorConfig.continuousMode &&
+    runtime.breakUntil &&
+    Date.parse(runtime.breakUntil) > Date.now()
+  ) {
     breakEl.textContent = VI.modeSection.breakUntil(formatVnClock(runtime.breakUntil));
     breakEl.hidden = false;
   } else {
@@ -319,6 +330,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const toggle = byId<HTMLInputElement>('assist-toggle');
   const modeAssist = byId<HTMLInputElement>('mode-assist');
   const modeAuto = byId<HTMLInputElement>('mode-auto');
+  const continuousToggle = byId<HTMLInputElement>('continuous-mode-toggle');
   const settingsForm = byId<HTMLFormElement>('settings-form');
   const resumeBtn = byId<HTMLButtonElement>('btn-manual-resume');
   const stopBtn = byId<HTMLButtonElement>('btn-manual-stop');
@@ -359,6 +371,10 @@ document.addEventListener('DOMContentLoaded', () => {
   modeAuto.addEventListener('change', () => {
     if (modeAuto.checked) handleModeChange('auto');
   });
+  continuousToggle.addEventListener('change', () => {
+    if (!currentConfig) return;
+    void saveConfig({ ...currentConfig, continuousMode: continuousToggle.checked });
+  });
 
   settingsForm.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -374,6 +390,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const nextConfig: CollectorConfig = {
       ...currentConfig,
+      continuousMode: continuousToggle.checked,
       workerBaseUrl,
       ingestToken: byId<HTMLInputElement>('inp-ingest-token').value.trim(),
       dailyCap: Math.min(
@@ -381,18 +398,18 @@ document.addEventListener('DOMContentLoaded', () => {
         Math.max(0, Number.parseInt(byId<HTMLInputElement>('inp-daily-cap').value, 10) || 0),
       ),
       sessionGroupLimit: Math.min(
-        10,
+        50,
         Math.max(1, Number(byId<HTMLInputElement>('inp-session-limit').value) || 5),
       ),
-      breakMinMinutes: Math.max(10, Number(byId<HTMLInputElement>('inp-break-min').value) || 30),
-      breakMaxMinutes: Math.max(15, Number(byId<HTMLInputElement>('inp-break-max').value) || 60),
+      breakMinMinutes: Math.max(0, Number(byId<HTMLInputElement>('inp-break-min').value) || 0),
+      breakMaxMinutes: Math.max(0, Number(byId<HTMLInputElement>('inp-break-max').value) || 0),
       maxPostsPerGroup: Math.min(
-        40,
+        50,
         Math.max(5, Number(byId<HTMLInputElement>('inp-max-posts').value) || 20),
       ),
       maxGroupDurationSeconds: Math.min(
         300,
-        Math.max(30, Number(byId<HTMLInputElement>('inp-max-duration').value) || 120),
+        Math.max(15, Number(byId<HTMLInputElement>('inp-max-duration').value) || 90),
       ),
       maxPostAgeDays: Math.min(
         30,

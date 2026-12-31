@@ -144,6 +144,8 @@ function collapseAndCapRankedPosts(
   return out;
 }
 
+const D1_MAX_IN_PARAMS = 50;
+
 async function loadImagesByPostIds(
   db: D1Database,
   postIds: readonly string[],
@@ -153,21 +155,25 @@ async function loadImagesByPostIds(
     return map;
   }
 
-  const placeholders = postIds.map(() => '?').join(',');
-  const { results } = await db
-    .prepare(
-      `SELECT post_id, r2_key, position
-       FROM post_images
-       WHERE post_id IN (${placeholders})
-       ORDER BY position ASC`,
-    )
-    .bind(...postIds)
-    .all<ImageRow>();
+  // Cloudflare D1 enforces a 100 bound-parameter limit per SQL query; chunk safely in slices of 50.
+  for (let i = 0; i < postIds.length; i += D1_MAX_IN_PARAMS) {
+    const chunk = postIds.slice(i, i + D1_MAX_IN_PARAMS);
+    const placeholders = chunk.map(() => '?').join(',');
+    const { results } = await db
+      .prepare(
+        `SELECT post_id, r2_key, position
+         FROM post_images
+         WHERE post_id IN (${placeholders})
+         ORDER BY position ASC`,
+      )
+      .bind(...chunk)
+      .all<ImageRow>();
 
-  for (const row of results) {
-    const list = map.get(row.post_id) ?? [];
-    list.push(`/api/images/${row.r2_key}`);
-    map.set(row.post_id, list);
+    for (const row of results) {
+      const list = map.get(row.post_id) ?? [];
+      list.push(`/api/images/${row.r2_key}`);
+      map.set(row.post_id, list);
+    }
   }
   return map;
 }
@@ -231,16 +237,17 @@ export function createPostAndFeedRoutes(): Hono<AppEnv> {
       .bind(cutoffIso)
       .all<RankedPostRow>();
 
-    const imagesByPost = await loadImagesByPostIds(
-      c.env.DB,
-      results.map((r) => r.id),
-    );
-
-    const posts = collapseAndCapRankedPosts(results, imagesByPost, {
+    const collapsed = collapseAndCapRankedPosts(results, new Map(), {
       hideAuthorName: true,
       applyTop20GroupCap: true,
       limit: 20,
     });
+
+    const imagesByPost = await loadImagesByPostIds(
+      c.env.DB,
+      collapsed.map((p) => p.id),
+    );
+    const posts = collapsed.map((p) => ({ ...p, images: imagesByPost.get(p.id) ?? [] }));
 
     const collector = await c.env.DB.prepare(
       `SELECT last_heartbeat_at, mode, status, stop_reason FROM collector_state WHERE id = 'primary'`,
@@ -329,16 +336,17 @@ export function createPostAndFeedRoutes(): Hono<AppEnv> {
       .bind(...bindings)
       .all<RankedPostRow>();
 
-    const imagesByPost = await loadImagesByPostIds(
-      c.env.DB,
-      results.map((r) => r.id),
-    );
-
-    const posts = collapseAndCapRankedPosts(results, imagesByPost, {
+    const collapsed = collapseAndCapRankedPosts(results, new Map(), {
       hideAuthorName: false,
       applyTop20GroupCap: sort === 'hot' && !groupId,
       limit: 50,
     });
+
+    const imagesByPost = await loadImagesByPostIds(
+      c.env.DB,
+      collapsed.map((p) => p.id),
+    );
+    const posts = collapsed.map((p) => ({ ...p, images: imagesByPost.get(p.id) ?? [] }));
 
     return c.json({ window: windowKey, sort, posts });
   });

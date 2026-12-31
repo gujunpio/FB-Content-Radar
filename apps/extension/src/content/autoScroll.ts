@@ -72,7 +72,7 @@ export async function runAutoScrollGroupScan(
   let stoppedBy: AutoScrollScanResult['stoppedBy'] = 'feed_exhausted';
 
   // Wait briefly for initial feed render after tab load
-  await sleep(1_500);
+  await sleep(800);
 
   while (true) {
     await hydrateLinks();

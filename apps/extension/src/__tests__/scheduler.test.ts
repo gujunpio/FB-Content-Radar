@@ -31,6 +31,15 @@ function loadFixtureDoc(filename: string): Document {
 const autoConfig: CollectorConfig = {
   ...DEFAULT_COLLECTOR_CONFIG,
   mode: 'auto',
+  continuousMode: false,
+  dailyCap: 10,
+  workerBaseUrl: 'https://radar.example.workers.dev',
+  ingestToken: 'gtr_ing_testtoken',
+};
+
+const continuousAutoConfig: CollectorConfig = {
+  ...DEFAULT_COLLECTOR_CONFIG,
+  mode: 'auto',
   workerBaseUrl: 'https://radar.example.workers.dev',
   ingestToken: 'gtr_ing_testtoken',
 };
@@ -272,5 +281,67 @@ describe('Phase 3 Auto Collector scheduler & stop rules', () => {
     expect(isPostOlderThanCutoff(tenDaysAgo, 14, now.getTime())).toBe(false);
     expect(isPostOlderThanCutoff(fifteenDaysAgo, 14, now.getTime())).toBe(true);
     expect(isPostOlderThanCutoff(null, 14, now.getTime())).toBe(false);
+  });
+
+  it('defaults to continuousMode=true (24/7, zero session breaks, unlimited daily scans)', () => {
+    expect(DEFAULT_COLLECTOR_CONFIG.continuousMode).toBe(true);
+    expect(DEFAULT_COLLECTOR_CONFIG.dailyCap).toBe(0);
+
+    const lateNight = new Date('2026-12-30T20:00:00.000Z'); // 03:00 ICT (outside 08-22)
+    let state = createInitialCollectorRuntimeState(getVnDateKey(lateNight));
+
+    // Allowed at 03:00 ICT in default continuous mode
+    expect(canStartNextGroupScan(state, continuousAutoConfig, lateNight)).toEqual({
+      allowed: true,
+      reason: 'ready',
+    });
+
+    // Scanning 10 groups back-to-back sets NO session break
+    for (let i = 1; i <= 10; i += 1) {
+      const res = applyGroupScanFinished(
+        state,
+        continuousAutoConfig,
+        {
+          groupId: `g${i}`,
+          sessionState: 'logged_in',
+          stopReason: null,
+          capturedPostIds: [`p${i}`],
+          parseHealth: 0.95,
+        },
+        lateNight,
+      );
+      expect(res.triggeredStop).toBe(false);
+      expect(res.nextState.breakUntil).toBeNull();
+      state = res.nextState;
+    }
+
+    expect(state.groupsScannedToday).toBe(10);
+    expect(canStartNextGroupScan(state, continuousAutoConfig, lateNight)).toEqual({
+      allowed: true,
+      reason: 'ready',
+    });
+
+    // Benign already_seen empty result does NOT increment consecutiveEmptyGroups
+    const seenEval = evaluateStopRule(2, {
+      sessionState: 'logged_in',
+      stopReason: null,
+      capturedPostIds: [],
+      stoppedBy: 'already_seen',
+    });
+    expect(seenEval.shouldStop).toBe(false);
+    expect(seenEval.nextConsecutiveEmpty).toBe(0);
+
+    // In continuousMode=true, 3 empty/private groups in a row do NOT stop the collector
+    const emptyContinuous = evaluateStopRule(
+      2,
+      {
+        sessionState: 'logged_in',
+        stopReason: null,
+        capturedPostIds: [],
+        stoppedBy: 'feed_exhausted',
+      },
+      { continuousMode: true },
+    );
+    expect(emptyContinuous.shouldStop).toBe(false);
   });
 });

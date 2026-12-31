@@ -103,6 +103,12 @@ export function canStartNextGroupScan(
   if (state.activeScan !== null) {
     return { allowed: false, reason: 'scan_already_active' };
   }
+
+  // Continuous full-speed mode (default): runs 24/7 with no daily cap and no session breaks
+  if (config.continuousMode) {
+    return { allowed: true, reason: 'ready' };
+  }
+
   if (!isWithinActiveHours(now, config.activeStartHour, config.activeEndHour)) {
     return { allowed: false, reason: 'outside_active_hours' };
   }
@@ -128,6 +134,7 @@ export interface GroupScanOutcome {
   stopReason: string | null;
   capturedPostIds: string[];
   parseHealth: number;
+  stoppedBy?: string | null;
 }
 
 export interface StopRuleEvaluation {
@@ -137,12 +144,16 @@ export interface StopRuleEvaluation {
 }
 
 /**
- * Evaluate Section 5.3 Stop Rule:
- * Stop immediately on checkpoint, CAPTCHA, login prompt, block notice, or 3 consecutive empty groups.
+ * Evaluate Stop Rule:
+ * - Always stop immediately on checkpoint, CAPTCHA, login prompt, or block notice.
+ * - Benign empty outcomes (`already_seen`, `max_post_age`) mean the group is up to date and do NOT count as empty/broken.
+ * - In safe-pacing mode (`continuousMode: false`), 3 consecutive empty groups trigger a stop.
+ * - In continuous full-speed mode (`continuousMode: true`), empty/private groups are skipped & logged without halting the entire run.
  */
 export function evaluateStopRule(
   currentConsecutiveEmpty: number,
-  outcome: Pick<GroupScanOutcome, 'sessionState' | 'stopReason' | 'capturedPostIds'>,
+  outcome: Pick<GroupScanOutcome, 'sessionState' | 'stopReason' | 'capturedPostIds' | 'stoppedBy'>,
+  options?: { continuousMode?: boolean },
 ): StopRuleEvaluation {
   if (outcome.sessionState === 'blocked') {
     return {
@@ -160,9 +171,13 @@ export function evaluateStopRule(
     };
   }
 
-  if (outcome.capturedPostIds.length === 0) {
+  if (
+    outcome.capturedPostIds.length === 0 &&
+    outcome.stoppedBy !== 'already_seen' &&
+    outcome.stoppedBy !== 'max_post_age'
+  ) {
     const nextEmpty = currentConsecutiveEmpty + 1;
-    if (nextEmpty >= CONSECUTIVE_EMPTY_STOP_THRESHOLD) {
+    if (!options?.continuousMode && nextEmpty >= CONSECUTIVE_EMPTY_STOP_THRESHOLD) {
       return {
         shouldStop: true,
         stopReason: 'three_consecutive_empty_groups',
@@ -194,7 +209,9 @@ export function applyGroupScanFinished(
   randomFn: () => number = Math.random,
 ): { nextState: CollectorRuntimeState; triggeredStop: boolean } {
   const state = rolloverDayIfNeeded(rawState, now);
-  const stopEval = evaluateStopRule(state.consecutiveEmptyGroups, outcome);
+  const stopEval = evaluateStopRule(state.consecutiveEmptyGroups, outcome, {
+    continuousMode: config.continuousMode,
+  });
 
   if (stopEval.shouldStop) {
     return {
@@ -221,12 +238,16 @@ export function applyGroupScanFinished(
   let nextInSession = state.groupsInCurrentSession + 1;
   let nextBreakUntil: string | null = null;
 
-  if (nextInSession >= config.sessionGroupLimit) {
+  if (!config.continuousMode && nextInSession >= config.sessionGroupLimit) {
     nextInSession = 0;
     const minBreak = Math.min(config.breakMinMinutes, config.breakMaxMinutes);
     const maxBreak = Math.max(config.breakMinMinutes, config.breakMaxMinutes);
-    const breakMinutes = minBreak + Math.round(randomFn() * (maxBreak - minBreak));
-    nextBreakUntil = new Date(now.getTime() + breakMinutes * 60_000).toISOString();
+    if (maxBreak > 0) {
+      const breakMinutes = minBreak + Math.round(randomFn() * (maxBreak - minBreak));
+      if (breakMinutes > 0) {
+        nextBreakUntil = new Date(now.getTime() + breakMinutes * 60_000).toISOString();
+      }
+    }
   }
 
   return {

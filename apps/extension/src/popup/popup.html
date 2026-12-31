@@ -41,6 +41,10 @@
           <span id="mode-auto-label"></span>
         </label>
       </div>
+      <div class="toggle-wrap" style="margin-bottom: 8px;">
+        <input id="continuous-mode-toggle" type="checkbox">
+        <label id="continuous-mode-label" for="continuous-mode-toggle"></label>
+      </div>
       <p id="runtime-metrics" class="muted"></p>
       <p id="runtime-break" class="muted" hidden></p>
       <div class="action-row">
@@ -68,23 +72,23 @@
           </div>
           <div class="field">
             <label id="lbl-session-limit" for="inp-session-limit"></label>
-            <input id="inp-session-limit" type="number" min="1" max="10" required>
+            <input id="inp-session-limit" type="number" min="1" max="50" required>
           </div>
           <div class="field">
             <label id="lbl-break-min" for="inp-break-min"></label>
-            <input id="inp-break-min" type="number" min="10" max="120" required>
+            <input id="inp-break-min" type="number" min="0" max="120" required>
           </div>
           <div class="field">
             <label id="lbl-break-max" for="inp-break-max"></label>
-            <input id="inp-break-max" type="number" min="15" max="180" required>
+            <input id="inp-break-max" type="number" min="0" max="180" required>
           </div>
           <div class="field">
             <label id="lbl-max-posts" for="inp-max-posts"></label>
-            <input id="inp-max-posts" type="number" min="5" max="40" required>
+            <input id="inp-max-posts" type="number" min="5" max="50" required>
           </div>
           <div class="field">
             <label id="lbl-max-duration" for="inp-max-duration"></label>
-            <input id="inp-max-duration" type="number" min="30" max="300" required>
+            <input id="inp-max-duration" type="number" min="15" max="300" required>
           </div>
         </div>
         <div class="field">

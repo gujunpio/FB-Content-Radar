@@ -36,6 +36,7 @@ const ALARM_SCHEDULER_TICK = 'gtr_scheduler_tick';
 const ALARM_HEARTBEAT_TICK = 'gtr_heartbeat_tick';
 const ALARM_UPLOAD_RETRY = 'gtr_upload_retry';
 const TAB_LOAD_TIMEOUT_MS = 35_000;
+const CONTINUOUS_CHAIN_DELAY_MS = 1_500;
 
 async function ensureCoreAlarms(): Promise<void> {
   const existing = await chrome.alarms.getAll();
@@ -219,7 +220,10 @@ async function runAutoSchedulerTick(): Promise<void> {
 
   let nextGroup: { id: string; fbUrl: string; name: string } | null = null;
   try {
-    const res = await fetch(`${baseUrl}/api/collector/next`, {
+    const nextUrl = config.continuousMode
+      ? `${baseUrl}/api/collector/next?continuous=1`
+      : `${baseUrl}/api/collector/next`;
+    const res = await fetch(nextUrl, {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (res.status === 401 || res.status === 403) {
@@ -271,6 +275,15 @@ async function runAutoSchedulerTick(): Promise<void> {
   try {
     const loaded = await waitForTabComplete(tabId, TAB_LOAD_TIMEOUT_MS);
     if (loaded) {
+      // Wait briefly if Facebook is still redirecting a /share/g/... link to /groups/<id>/
+      for (let waitStep = 0; waitStep < 10; waitStep += 1) {
+        const currentTab = await chrome.tabs.get(tabId).catch(() => null);
+        if (!currentTab?.url || !/\/share\/g\//i.test(currentTab.url)) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+
       scanResult = (await chrome.tabs.sendMessage(tabId, {
         type: 'AUTO_SCAN_GROUP',
         scanId,
@@ -300,6 +313,7 @@ async function runAutoSchedulerTick(): Promise<void> {
         stopReason: scanResult.stopReason,
         capturedPostIds: scanResult.posts.map((p) => p.fbPostId),
         parseHealth: scanResult.parseHealth,
+        stoppedBy: scanResult.stoppedBy,
       }
     : {
         groupId: nextGroup.id,
@@ -307,13 +321,14 @@ async function runAutoSchedulerTick(): Promise<void> {
         stopReason: null,
         capturedPostIds: [] as string[],
         parseHealth: 0,
+        stoppedBy: 'load_failed',
       };
 
   const { nextState, triggeredStop } = applyGroupScanFinished(runtime, config, outcome);
   await saveCollectorRuntimeState(nextState);
 
-  if (scanResult && scanResult.posts.length > 0 && !triggeredStop) {
-    const ingestPosts: IngestPost[] = scanResult.posts.map((p) => ({
+  if (!triggeredStop) {
+    const ingestPosts: IngestPost[] = (scanResult?.posts ?? []).map((p) => ({
       fbPostId: p.fbPostId,
       url: p.url,
       authorName: p.authorName,
@@ -328,7 +343,9 @@ async function runAutoSchedulerTick(): Promise<void> {
     const batches = chunkPostsIntoIngestBatches({
       scanId,
       groupId: nextGroup.id,
-      parseHealth: scanResult.parseHealth,
+      groupName: scanResult?.groupName ?? null,
+      emptyReason: ingestPosts.length === 0 ? outcome.stoppedBy : null,
+      parseHealth: outcome.parseHealth,
       posts: ingestPosts,
     });
     await enqueueIngestBatches(batches);
@@ -342,6 +359,13 @@ async function runAutoSchedulerTick(): Promise<void> {
   await sendHeartbeatToWorker(config, nextState);
   const refreshedPhase0 = await loadStorageState();
   await updateActionBadge(refreshedPhase0, nextState);
+
+  // In continuous full-speed mode (default), immediately chain into the next due group without waiting for the 1-min alarm
+  if (!triggeredStop && config.continuousMode && config.mode === 'auto') {
+    setTimeout(() => {
+      void runAutoSchedulerTick();
+    }, CONTINUOUS_CHAIN_DELAY_MS);
+  }
 }
 
 async function handleStartupOrInstall(): Promise<void> {
@@ -508,6 +532,9 @@ chrome.runtime.onMessage.addListener((rawMessage, _sender, sendResponse) => {
         await ensureCoreAlarms();
         const runtime = await loadCollectorRuntimeState();
         await sendHeartbeatToWorker(saved, runtime);
+        if (saved.mode === 'auto' && runtime.status !== 'stopped') {
+          void runAutoSchedulerTick();
+        }
         sendResponse({ ok: true, collectorConfig: saved });
         return;
       }
@@ -527,6 +554,9 @@ chrome.runtime.onMessage.addListener((rawMessage, _sender, sendResponse) => {
         await saveStorageState(clearedPhase0);
         await updateActionBadge(clearedPhase0, resumed);
         await sendHeartbeatToWorker(config, resumed);
+        if (config.mode === 'auto') {
+          void runAutoSchedulerTick();
+        }
         sendResponse({ ok: true, collectorRuntime: resumed });
         return;
       }

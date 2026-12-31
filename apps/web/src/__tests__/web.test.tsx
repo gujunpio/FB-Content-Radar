@@ -163,7 +163,16 @@ describe('TvWallPage stability, keyboard shortcuts, and author-name hiding', () 
 
     expect(container.textContent).toContain('Bài viết nổi bật số 1');
     expect(container.textContent).toContain('Xuất hiện ở 2 nhóm');
+    expect(container.querySelector('svg')).toBeNull(); // QR code removed per user request
+    expect(container.querySelector('[data-tv-theme]')?.getAttribute('data-tv-theme')).toBe('dark');
     expect(requestSpy).toHaveBeenCalledWith('screen');
+
+    // T key toggles between dark and light TV themes and persists to localStorage
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 't' }));
+    });
+    expect(container.querySelector('[data-tv-theme]')?.getAttribute('data-tv-theme')).toBe('light');
+    expect(window.localStorage.getItem('gtr_tv_theme')).toBe('light');
 
     // ArrowRight advances to post 2
     await act(async () => {

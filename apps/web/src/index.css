@@ -103,17 +103,26 @@ dialog::backdrop {
   }
 }
 
-/* TV Wall 16:9 — Dark Meta Promo-Strip Edition strictly using DESIGN.md tokens */
+/* TV Wall 16:9 — supports Light & Dark themes strictly using DESIGN.md tokens */
 .tv-wall-root {
-  color-scheme: dark;
   font-family: var(--font-sans);
   inline-size: 100vw;
   block-size: 100dvh;
   max-inline-size: 100vw;
   max-block-size: 100dvh;
   overflow: hidden;
+}
+
+.tv-wall-dark {
+  color-scheme: dark;
   background-color: var(--color-ink-deep);
   color: var(--color-canvas);
+}
+
+.tv-wall-light {
+  color-scheme: light;
+  background-color: var(--color-surface-soft);
+  color: var(--color-ink);
 }
 
 .tv-spotlight-body {

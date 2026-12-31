@@ -71,6 +71,8 @@ export type IngestPost = z.infer<typeof IngestPostSchema>;
 export const IngestBatchSchema = z.object({
   scanId: z.uuid(),
   groupId: z.string().min(1).max(128),
+  groupName: z.string().min(1).max(200).nullable().optional(),
+  emptyReason: z.string().max(120).nullable().optional(),
   parseHealth: z.number().min(0).max(1),
   posts: z.array(IngestPostSchema).max(10),
 });
